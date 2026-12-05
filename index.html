@@ -1077,10 +1077,10 @@ react-dom/cjs/react-dom.production.min.js:
   var NEW_TOKEN_URL = "https://github.com/settings/tokens/new?description=ankbot&scopes=gist";
   var CUSTOMER_URL = "https://abdo78wael88-ui.github.io/order.html";
 
-  var TICK = 3000;
-  var QUIET = 6000;
-  var BEAT = 4 * 60 * 1000;
-  var BEAT_HIDDEN = 12 * 60 * 1000;
+  var TICK = 1000;
+  var CHANGE_GAP = 1500;
+  var BEAT = 5000;
+  var BEAT_HIDDEN = 60000;
   var RETRY = 45000;
 
   var lastMap = null;
@@ -1166,11 +1166,10 @@ react-dom/cjs/react-dom.production.min.js:
     if (lastErr && now - lastTryAt < RETRY) return;
 
     if (lastMap === null || map !== lastMap) {
-      if (pendingMap !== map) { pendingMap = map; pendingAt = now; }
-      if (now - pendingAt >= QUIET) send(payload());
+      if (now - lastTryAt >= CHANGE_GAP) send(payload());
     } else {
       var beat = document.hidden ? BEAT_HIDDEN : BEAT;
-      if (now - lastOkAt >= beat) send(payload());
+      if (now - lastTryAt >= beat) send(payload());
     }
   }
 
@@ -1326,5 +1325,6 @@ react-dom/cjs/react-dom.production.min.js:
 })();
 
 </script>
+<script src="/order-sync.js"></script>
 </body>
 </html>
