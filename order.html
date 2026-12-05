@@ -128,7 +128,7 @@ wrap.appendChild(s2);
 /* اطلب مشروب */
 var s3=el('section','ank-sec');
 s3.appendChild(el('h2','ank-h','اطلب مشروب'));
-s3.appendChild(el('p','ank-note','1. اختار رقم جهازك. 2. اختار المشروبات. 3. ابعت الطلب على واتساب.'));
+s3.appendChild(el('p','ank-note','1. اختار رقم جهازك. 2. اختار المشروبات. 3. ابعت الطلب للمحل.'));
 var devs=el('div','ank-devs ank-pick');
 var devBtns={};
 DEVICES.forEach(function(n){
@@ -179,10 +179,10 @@ function sendOrder(btn,pkt,text){
     .catch(function(){done(false);});
   function done(ok){
     btnWrap.textContent='';
-    var m=el('p','ank-note',ok?'تم ✓ المحل وصله الطلب. استنى التأكيد منه.':'مش قادر أوصل للمحل دلوقتي — ابعت الطلب على واتساب.');
+    var m=el('p','ank-note',ok?'تم ✓ المحل وصله الطلب. استنى التأكيد منه.':'مش قادر أوصل للمحل دلوقتي — جرّب تبعت الطلب تاني.');
     if(!ok)m.style.color='#ffb347';
     btnWrap.appendChild(m);
-    var a=el('a','ank-btn'+(ok?' off':''),'ابعت على واتساب');
+    var a=el('a','ank-btn'+(ok?' off':''),'ابعت على واتساب');a.style.display='none';
     a.href='https://wa.me/'+SHOP_WA+'?text='+encodeURIComponent(text+'\n'+OWNER+'#o='+b64u(JSON.stringify(pkt)));
     a.target='_blank';a.rel='noopener';
     a.style.marginTop='8px';
@@ -207,12 +207,12 @@ function render(){
     send.type='button';
     send.addEventListener('click',function(){sendOrder(send,pkt,text);});
     btnWrap.appendChild(send);
-    var a=el('a','ank-btn off','أو على واتساب');
+    var a=el('a','ank-btn off','أو على واتساب');a.style.display='none';
     a.href='https://wa.me/'+SHOP_WA+'?text='+encodeURIComponent(text+'\n'+link);
     a.target='_blank';a.rel='noopener';
     a.style.marginTop='8px';
     btnWrap.appendChild(a);
-    var hint=el('p','ank-note','الطلب بيوصل لصفحة المحل على طول. لو مش عارف يوصّل، ابعت على واتساب.');
+    var hint=el('p','ank-note','الطلب بيوصل لصفحة المحل على طول.');
     btnWrap.appendChild(hint);
   }else{
     var b=el('button','ank-btn off',dev===0?'اختار رقم الجهاز الأول':'اختار مشروب');
