@@ -1061,39 +1061,37 @@ react-dom/cjs/react-dom.production.min.js:
 })();
 </script>
 <script>
-/* EL ANKBOT - publishes the device status for the customer page.
-   Sends only: device number, busy or free, and the minutes left.
-   Nothing about money, shifts, drinks, names or customers leaves this phone. */
+/* EL ANKBOT - بينشر حالة الأجهزة لصفحة الزبون.
+   بيبعت بس: رقم الجهاز، ومشغول ولا فاضي، والوقت الفاضل.
+   مفيش فلوس ولا ورديات ولا أسامي ولا زباين، ومفيش أي مفتاح:
+   النشر على نفس قناة الطلبات المفتوحة (ntfy.sh). */
 (function () {
   "use strict";
   if (window.__ankStatusPub) return;
   window.__ankStatusPub = 1;
 
   var PFX = "ankbot:";
-  var K_KEY = "elankbot:status-key.v1";
-  var GIST = "0f39193d871fdf3fc94c2a1d0d523307";
-  var FILE = "status.json";
-  var API = "https://api.github.com/gists/" + GIST;
-  var NEW_TOKEN_URL = "https://github.com/settings/tokens/new?description=ankbot&scopes=gist";
+  var CHANNEL = "https://ntfy.sh/ankbot-orders-7h3k9m2q4xz8"; /* نفس قناة الطلبات */
   var CUSTOMER_URL = "https://abdo78wael88-ui.github.io/order.html";
 
   var TICK = 1000;
-  var CHANGE_GAP = 1500;
-  var BEAT = 5000;
-  var BEAT_HIDDEN = 15000;
-  var RETRY = 45000;
+  var CHANGE_GAP = 1500;            /* أسرع نشر لما حالة جهاز تتغير */
+  var BEAT = 5 * 60 * 1000;         /* نبضة والصفحة ظاهرة */
+  var BEAT_HIDDEN = 15 * 60 * 1000; /* نبضة والصفحة في الخلفية */
+  var RETRY = 60 * 1000;
+  var KICK_GAP = 20 * 1000;         /* أقل مسافة بين نشرتين لما الصفحة ترجع
+  var DAY = 24 * 60 * 60 * 1000;
+  var BUDGET = 220;                 /* ntfy بيدّي 250 رسالة في اليوم - سايبين هامش */
+  var K_LOG = PFX + "ank-pub-log.v1";
+  var K_OLD_KEY = "elankbot:status-key.v1";
 
   var lastMap = null;
-  var pendingMap = null, pendingAt = 0;
   var lastOkAt = 0, lastErr = "", lastTryAt = 0, sent = 0;
   var inFlight = false;
 
-  function getKey() {
-    try { return String(localStorage.getItem(K_KEY) || ""); } catch (e) { return ""; }
-  }
-  function setKey(v) {
-    try { if (v) localStorage.setItem(K_KEY, v); else localStorage.removeItem(K_KEY); } catch (e) {}
-  }
+  /* المفتاح القديم بتاع جيست مابقاش له لازمة - بنشيله من الموبايل لو كان متحفظ */
+  try { localStorage.removeItem(K_OLD_KEY); } catch (e) {}
+
   function readTimers() {
     try {
       var v = JSON.parse(localStorage.getItem(PFX + "ank-timers.v2") || "{}");
@@ -1117,31 +1115,45 @@ react-dom/cjs/react-dom.production.min.js:
     return { v: 1, t: Date.now(), d: deviceMap() };
   }
 
+  /* سجل النشر في آخر 24 ساعة، عشان مانعديش حد القناة */
+  function pubLog() {
+    var a;
+    try { a = JSON.parse(localStorage.getItem(K_LOG) || "[]"); } catch (e) { a = []; }
+    if (!Array.isArray(a)) a = [];
+    var cut = Date.now() - DAY;
+    return a.filter(function (x) { return typeof x === "number" && x > cut; });
+  }
+  function pubCount() { return pubLog().length; }
+  function pubAdd(now) {
+    var a = pubLog();
+    a.push(now);
+    try { localStorage.setItem(K_LOG, JSON.stringify(a)); } catch (e) {}
+  }
+  /* كل ما نستهلك من الميزانية، النبضة تبطأ عشان نسيب مكان لتغييرات الأجهزة */
+  function beatGap() {
+    var used = pubCount();
+    if (used >= 200) return 30 * 60 * 1000;
+    if (used >= 160) return 15 * 60 * 1000;
+    if (used >= 120) return 10 * 60 * 1000;
+    return BEAT;
+  }
+
   function send(snap) {
-    var key = getKey();
-    if (!key || inFlight) return;
+    if (inFlight) return;
+    if (pubCount() >= BUDGET) { render(); return; }
     inFlight = true;
     lastTryAt = Date.now();
-    var body = { files: {} };
-    body.files[FILE] = { content: JSON.stringify(snap) };
-    fetch(API, {
-      method: "PATCH",
+    pubAdd(lastTryAt);
+    fetch(CHANNEL, {
+      method: "POST",
       cache: "no-store",
-      headers: {
-        Authorization: "token " + key,
-        Accept: "application/vnd.github+json",
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(body)
+      headers: { "Content-Type": "text/plain; charset=utf-8" },
+      body: JSON.stringify(snap)
     }).then(function (r) {
       if (r.ok) return true;
-      return r.text().then(function (txt) {
-        var msg = "";
-        try { msg = (JSON.parse(txt) || {}).message || ""; } catch (e) {}
-        var err = new Error(msg || ("HTTP " + r.status));
-        err.status = r.status;
-        throw err;
-      });
+      var err = new Error("HTTP " + r.status);
+      err.status = r.status;
+      throw err;
     }).then(function () {
       lastMap = JSON.stringify(snap.d);
       lastOkAt = Date.now();
@@ -1150,37 +1162,38 @@ react-dom/cjs/react-dom.production.min.js:
       render();
     }).catch(function (err) {
       var s = err && err.status;
-      if (s === 401 || s === 403) lastErr = "المفتاح مرفوض";
-      else if (s === 404) lastErr = "الملف مش موجود";
-      else if (s === 422) lastErr = "البيانات مرفوضة";
-      else lastErr = "مشكلة في النت";
+      if (s === 429) lastErr = "الحد اليومي للرسايل";
+      else if (s === 413) lastErr = "البيانات كبيرة";
+      else lastErr = "مش قادر ينشر دلوقتي";
       render();
     }).then(function () { inFlight = false; });
   }
 
-  /* iOS can freeze the page mid-request: publish right away when it wakes up */
+  /* iOS بيوقّف الصفحة في نص الطلب: بننشر على طول أول ما ترجع.
+     بس مش كل دوسة على الصفحة، عشان مانصرفش رسايل القناة على الفاضي. */
   function kick() {
-    if (!getKey()) return;
     var n = Date.now();
     if (inFlight && n - lastTryAt > 8000) inFlight = false;
-    if (inFlight || n - lastTryAt < 800) return;
+    if (inFlight || n - lastTryAt < KICK_GAP) return;
     lastErr = "";
     send(payload());
   }
 
   function tick() {
-    if (!getKey() || inFlight) return;
+    if (inFlight) return;
     var now = Date.now();
     var map = JSON.stringify(deviceMap());
 
     if (lastErr && now - lastTryAt < RETRY) return;
 
     if (lastMap === null || map !== lastMap) {
+      /* جهاز اتغيّر: ننشر بسرعة */
       if (now - lastTryAt >= CHANGE_GAP) send(payload());
-    } else {
-      var beat = document.hidden ? BEAT_HIDDEN : BEAT;
-      if (now - lastTryAt >= beat) send(payload());
+      return;
     }
+    /* مفيش تغيير: نبضة على فترات، عشان صفحة الزبون تعرف إن الصفحة دي شغالة */
+    var beat = document.hidden ? Math.max(BEAT_HIDDEN, beatGap()) : beatGap();
+    if (now - lastTryAt >= beat) send(payload());
   }
 
   /* ---------------- the panel ---------------- */
@@ -1190,11 +1203,8 @@ react-dom/cjs/react-dom.production.min.js:
     "#ank-status-panel{margin:26px 20px 40px;padding:18px;border:1.5px solid #3ab4ff;border-radius:14px;background:#04070f;color:#e8f4ff;direction:rtl;text-align:right}" +
     "#ank-status-panel h2{font-size:19px;margin:0 0 8px;color:#fff;text-shadow:0 0 10px #1e90ff}" +
     "#ank-status-panel p{margin:0 0 10px;font-size:14px;line-height:1.75;color:#a9c2d8}" +
-    "#ank-status-panel ol{margin:0 0 12px;padding-inline-start:20px;font-size:14px;line-height:1.9;color:#a9c2d8}" +
-    "#ank-status-panel a{color:#7fd0ff;word-break:break-all}" +
-    "#ank-status-panel input{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid #24405c;background:#0a1626;color:#e8f4ff;font-size:14px;direction:ltr}" +
     "#ank-status-panel button{margin-top:10px;padding:11px 16px;border-radius:10px;border:1px solid #3ab4ff;background:#0d2033;color:#e8f4ff;font-size:15px;font-family:inherit;cursor:pointer}" +
-    "#ank-status-panel button.ghost{border-color:#24405c;color:#a9c2d8;margin-inline-start:8px}" +
+    "#ank-status-panel button.ghost{border-color:#24405c;color:#a9c2d8}" +
     ".ankst2-ok{color:#4fd18b;font-size:15px;margin:0 0 6px}" +
     ".ankst2-bad{color:#ff8a8a;font-size:15px;margin:0 0 6px}" +
     ".ankst2-dim{color:#7b90a5;font-size:13px;margin:6px 0 0}";
@@ -1209,54 +1219,10 @@ react-dom/cjs/react-dom.production.min.js:
     try { return new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
     catch (e) { return ""; }
   }
-  function link(href, txt) {
-    var a = el("a", null, txt);
-    a.href = href;
-    a.target = "_blank";
-    a.rel = "noopener";
-    return a;
-  }
 
   function render() {
     if (!body) return;
     body.textContent = "";
-    var key = getKey();
-
-    if (!key) {
-      body.appendChild(el("p", null, "صفحة الزبون تقدر تعرض الأجهزة الفاضية والمشغولة وفاضل كام دقيقة. الصفحة دي بتبعت حالة الأجهزة بس: رقم الجهاز، ومشغول ولا فاضي، والوقت الفاضل. مفيش أي حاجة عن الفلوس أو الورديات أو الزباين."));
-      body.appendChild(el("p", null, "محتاج مفتاح مرة واحدة بس، وبيتحفظ على الموبايل ده لوحده (مش بيتحفظ في الصفحة):"));
-
-      var ol = el("ol");
-      var li1 = el("li");
-      li1.appendChild(document.createTextNode("افتح الرابط ده واعمل مفتاح: "));
-      li1.appendChild(link(NEW_TOKEN_URL, "github.com/settings/tokens/new"));
-      ol.appendChild(li1);
-      ol.appendChild(el("li", null, "في Note اكتب ankbot، وفي Expiration اختار No expiration."));
-      ol.appendChild(el("li", null, "علّم على gist بس، وبعدين اضغط Generate token."));
-      ol.appendChild(el("li", null, "انسخ المفتاح اللي هيظهر (بيظهر مرة واحدة) والصقه هنا."));
-      body.appendChild(ol);
-
-      var inp = el("input");
-      inp.type = "password";
-      inp.placeholder = "ghp_...";
-      inp.autocomplete = "off";
-      inp.spellcheck = false;
-      inp.id = "ankst2-key";
-      body.appendChild(inp);
-
-      var save = el("button", null, "حفظ وشغّل");
-      save.type = "button";
-      save.addEventListener("click", function () {
-        var v = String(inp.value || "").trim();
-        if (!v) { inp.focus(); return; }
-        setKey(v);
-        lastMap = null; lastErr = ""; lastOkAt = 0; pendingMap = null;
-        render();
-        send(payload());
-      });
-      body.appendChild(save);
-      return;
-    }
 
     var state = el("p", "ankst2-ok");
     if (lastErr) {
@@ -1277,16 +1243,7 @@ react-dom/cjs/react-dom.production.min.js:
     open.addEventListener("click", function () { window.open(CUSTOMER_URL, "_blank", "noopener"); });
     body.appendChild(open);
 
-    var change = el("button", "ghost", "غيّر المفتاح");
-    change.type = "button";
-    change.addEventListener("click", function () {
-      setKey("");
-      lastMap = null; lastOkAt = 0; lastErr = "";
-      render();
-    });
-    body.appendChild(change);
-
-    body.appendChild(el("p", "ankst2-dim", "النشر بيشتغل طول ما الصفحة دي مفتوحة. لو قفلتها، صفحة الزبون هتقول إن الحالة قديمة."));
+    body.appendChild(el("p", "ankst2-dim", "النشر بيشتغل لوحده طول ما الصفحة دي مفتوحة، ومش محتاج أي مفتاح. لو قفلتها، صفحة الزبون هتقول إن الحالة قديمة."));
   }
 
   function buildPanel() {
@@ -1330,8 +1287,7 @@ react-dom/cjs/react-dom.production.min.js:
     send: send,
     tick: tick,
     render: render,
-    hasKey: function () { return !!getKey(); },
-    state: function () { return { lastErr: lastErr, lastOkAt: lastOkAt, sent: sent }; }
+    state: function () { return { lastErr: lastErr, lastOkAt: lastOkAt, sent: sent, used: pubCount() }; }
   };
 })();
 
