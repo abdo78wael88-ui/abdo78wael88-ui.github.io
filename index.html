@@ -72,5 +72,436 @@ react-dom/cjs/react-dom.production.min.js:
 */
 
 </script>
+<style id="ank-report-css">
+#ank-report{position:fixed;top:0;left:0;right:0;bottom:0;inset:0;z-index:9997;background:#04070f;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#ank-report .ank-wrap{min-height:100%;box-sizing:border-box;padding-bottom:44px}
+#ank-report .ank-tl b{white-space:nowrap}
+#ank-report .ank-scroll{margin-bottom:6px}
+#ank-report .ank-table{min-width:0}
+@media print{#ank-report{display:none!important}}
+</style>
+<script>
+/* EL ANKBOT - end of shift report. Reads the app's own saved numbers, never recomputes them. */
+(function () {
+  "use strict";
+  if (window.__ankShiftReport) return;
+  window.__ankShiftReport = 1;
+
+  var PFX = "ankbot:";
+  var RK = "ank-shift-reports.v1";
+
+  function readJSON(k, dflt) {
+    try {
+      var raw = localStorage.getItem(PFX + k);
+      if (raw == null) return dflt;
+      var v = JSON.parse(raw);
+      return v == null ? dflt : v;
+    } catch (e) { return dflt; }
+  }
+  function writeJSON(k, v) {
+    try { localStorage.setItem(PFX + k, JSON.stringify(v)); } catch (e) {}
+  }
+  function num(x) { var n = Number(x); return isFinite(n) ? n : 0; }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+  function fmtDate(ts) { return new Date(ts).toLocaleDateString("en-CA"); }
+  function fmtTime(ts) {
+    return new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  }
+  function fmtDur(ms) {
+    var m = Math.round(num(ms) / 60000);
+    if (m < 60) return m + " د";
+    var h = Math.floor(m / 60), r = m % 60;
+    return h + " س" + (r ? " " + r + " د" : "");
+  }
+  function j(v) { return num(v) + " ج"; }
+
+  /* ---------- prices (same defaults as the app, plus his overrides) ---------- */
+  var BASE_DRINKS = [
+    { name: "\u0642\u0647\u0648\u0647", price: 15 },
+    { name: "\u0634\u0627\u064a", price: 15 },
+    { name: "\u0646\u0633\u0643\u0627\u0641\u064a\u0647", price: 20 },
+    { name: "\u0627\u0644\u0645\u0627\u0646\u062c\u0647", price: 40 },
+    { name: "\u0641\u0631\u0648\u0644\u0647", price: 40 },
+    { name: "\u062c\u0648\u0627\u0641\u0647", price: 40 },
+    { name: "\u0647\u0648\u062a \u0634\u0648\u0643\u0644\u064a\u062a", price: 35 }
+  ];
+  function priceMap() {
+    var map = {};
+    try {
+      BASE_DRINKS.forEach(function (d) { map[d.name] = num(d.price); });
+    } catch (e) {}
+    var extra = readJSON("ank-extra.v2", []);
+    if (Array.isArray(extra)) extra.forEach(function (d) { if (d && d.name) map[d.name] = num(d.price); });
+    var over = readJSON("ank-prices.v2", {});
+    if (over && typeof over === "object") Object.keys(over).forEach(function (n) {
+      var v = over[n];
+      if (v !== "" && v != null && num(v) >= 0) map[n] = num(v);
+    });
+    return map;
+  }
+
+  /* ---------- snapshot of the shift that just closed ---------- */
+  function buildDetail(shift) {
+    var log = readJSON("ank-log.v2", []) || [];
+    var exp = readJSON("ank-exp.v1", []) || [];
+    var prices = priceMap();
+    var from = num(shift.from);
+    var entries = log.filter(function (e) { return e && num(e.at) >= from; });
+    var expenses = exp.filter(function (e) { return e && num(e.at) >= from; });
+
+    var devices = {}, agg = {}, playSales = 0, discount = 0, totalSales = 0;
+    entries.forEach(function (e) {
+      var t = num(e.time), tot = num(e.total), disc = num(e.discount);
+      playSales += t; discount += disc; totalSales += tot;
+      var d = num(e.dev);
+      var dv = devices[d] || (devices[d] = { dev: d, ms: 0, play: 0, drinks: 0, total: 0, sessions: 0 });
+      dv.ms += num(e.ms); dv.play += t; dv.total += tot; dv.sessions += 1;
+      dv.drinks += (tot - t + disc);
+      var dl = e.drinkList || {};
+      Object.keys(dl).forEach(function (name) {
+        var q = num(dl[name]);
+        if (q <= 0) return;
+        var a = agg[name] || (agg[name] = { name: name, qty: 0, money: 0 });
+        a.qty += q;
+        a.money += q * (prices[name] != null ? prices[name] : 0);
+      });
+    });
+
+    var drinks = Object.keys(agg).map(function (k) { return agg[k]; });
+    drinks.sort(function (a, b) { return b.money - a.money || a.name.localeCompare(b.name); });
+    var drinksSales = drinks.reduce(function (s, d) { return s + d.money; }, 0);
+    /* anything the app's total carries beyond time + drinks - discount (fixed prices, price changes) */
+    var residual = totalSales - (playSales + drinksSales - discount);
+    if (Math.abs(residual) < 0.5) residual = 0;
+
+    return {
+      v: 1,
+      from: from, to: num(shift.to), num: num(shift.num),
+      open: num(shift.open), sales: num(shift.sales), exp: num(shift.exp),
+      expected: num(shift.expected), actual: num(shift.actual),
+      playSales: playSales, drinksSales: drinksSales, discount: discount,
+      residual: residual, totalSales: totalSales,
+      devices: Object.keys(devices).map(function (k) { return devices[k]; }).sort(function (a, b) { return a.dev - b.dev; }),
+      drinks: drinks,
+      expenses: expenses.map(function (e) { return { note: e.note || "مصروف", amt: num(e.amt), at: num(e.at) }; }),
+      expTotal: expenses.reduce(function (s, e) { return s + num(e.amt); }, 0),
+      sessions: entries.length,
+      savedAt: Date.now()
+    };
+  }
+
+  /* ---------- catch the close ---------- */
+  var pending = null;
+  function onShiftsWrite(raw) {
+    var next;
+    try { next = JSON.parse(raw); } catch (e) { return; }
+    if (!Array.isArray(next)) return;
+    var prev = readJSON("ank-shifts.v1", []);
+    if (!Array.isArray(prev)) prev = [];
+
+    var reports = readJSON(RK, {});
+    if (!reports || typeof reports !== "object" || Array.isArray(reports)) reports = {};
+
+    var keys = {}, changed = false;
+    next.forEach(function (s) { if (s && s.from != null) keys[String(s.from)] = 1; });
+    Object.keys(reports).forEach(function (k) {
+      if (!keys[k]) { delete reports[k]; changed = true; }
+    });
+
+    if (next.length === prev.length + 1) {
+      var s = next[next.length - 1];
+      /* a real close is stamped now; anything older was written by something else */
+      if (s && s.to != null && Date.now() - num(s.to) > 5 * 60 * 1000) s = null;
+      if (s && s.from != null) {
+        reports[String(s.from)] = buildDetail(s);
+        changed = true;
+        pending = String(s.from);
+      }
+    }
+    if (changed) writeJSON(RK, reports);
+    if (pending) {
+      var key = pending;
+      pending = null;
+      setTimeout(function () { openReport(key); }, 80);
+    }
+  }
+
+  try {
+    var origSet = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, val) {
+      if (key === PFX + "ank-shifts.v1") {
+        try { onShiftsWrite(val); } catch (e) {}
+      }
+      return origSet.apply(this, arguments);
+    };
+  } catch (e) {}
+
+  /* ---------- report markup ---------- */
+  function row(label, value, cls) {
+    return '<div class="ank-tl"><span>' + esc(label) + '</span><b' + (cls ? ' class="' + cls + '"' : '') + '>' + esc(value) + "</b></div>";
+  }
+
+  function summaryHTML(shift, d) {
+    var diff = num(shift.actual) - num(shift.expected);
+    var cls = diff === 0 ? "ank-ok" : "ank-bad";
+    var h = "";
+    h += '<div class="ank-cards">';
+    h += '<div class="ank-stat"><span>إجمالي المبيعات</span><b>' + j(shift.sales) + "</b></div>";
+    h += '<div class="ank-stat"><span>المتوقع في الدرج</span><b>' + j(shift.expected) + "</b></div>";
+    h += '<div class="ank-stat"><span>اللي في الدرج</span><b>' + j(shift.actual) + "</b></div>";
+    h += '<div class="ank-stat"><span>الفرق</span><b class="' + cls + '">' + (diff > 0 ? "+" : "") + j(diff) + "</b></div>";
+    h += "</div>";
+    return h;
+  }
+
+  function overlayHTML(shift, d) {
+    var num_ = num(shift.num);
+    var h = '<div class="ank-wrap">';
+    h += '<div class="ank-bar">' +
+      '<button type="button" class="ank-btn" data-ank-rep="print">اطبع التقرير</button>' +
+      '<button type="button" class="ank-btn off" data-ank-rep="close">رجوع</button>' +
+      "</div>";
+    h += '<div class="ank-head" style="padding:0 0 4px"><div class="ank-logo">EL ANKBOT</div>' +
+      '<div class="ank-sub">تقرير وردية ' + num_ + "</div></div>";
+    h += '<p class="ank-note" style="text-align:center;margin:2px 0 10px">' +
+      esc(fmtDate(shift.from)) + " · من " + esc(fmtTime(shift.from)) + " إلى " + esc(fmtTime(shift.to)) + "</p>";
+
+    h += summaryHTML(shift, d);
+
+    h += '<h3 class="ank-h3">الحساب</h3><div class="ank-tab">';
+    h += row("رصيد أول الوردية", j(shift.open));
+    if (d) {
+      h += row("مبيعات الوقت", j(d.playSales));
+      h += row("مبيعات المشروبات", j(d.drinksSales));
+      if (d.discount) h += row("خصم", "-" + j(d.discount));
+      if (d.residual) h += row("تسوية (سعر ثابت)", (d.residual > 0 ? "+" : "") + j(d.residual));
+    }
+    h += row("إجمالي المبيعات", j(shift.sales));
+    h += row("المصروفات", j(shift.exp));
+    h += row("المتوقع في الدرج", j(shift.expected));
+    h += row("اللي في الدرج", j(shift.actual));
+    var diff = num(shift.actual) - num(shift.expected);
+    h += row("الفرق", (diff > 0 ? "+" : "") + j(diff), diff === 0 ? "ank-ok" : "ank-bad");
+    h += "</div>";
+
+    if (!d) {
+      h += '<div class="ank-warn">تفاصيل الوردية دي مش متسجلة، لأنها اتقفلت قبل ما يتضاف التقرير. الأرقام اللي فوق هي اللي محفوظة وقت القفل.</div>';
+      h += '<div class="ank-bar" style="margin-top:18px">' +
+        '<button type="button" class="ank-btn" data-ank-rep="print">اطبع التقرير</button>' +
+        '<button type="button" class="ank-btn off" data-ank-rep="close">رجوع</button></div>';
+      return h + "</div>";
+    }
+
+    h += '<h3 class="ank-h3">المشروبات</h3><div class="ank-tab">';
+    if (d.drinks.length) {
+      d.drinks.forEach(function (x) { h += row(x.name + " × " + x.qty, j(x.money)); });
+      h += row("إجمالي المشروبات", j(d.drinksSales));
+    } else {
+      h += '<p class="ank-note">مفيش مشروبات في الوردية دي.</p>';
+    }
+    h += "</div>";
+
+    h += '<h3 class="ank-h3">الأجهزة</h3>';
+    if (d.devices.length) {
+      h += '<div class="ank-scroll"><table class="ank-table"><thead><tr>' +
+        "<th>جهاز</th><th>وقت اللعب</th><th>الإجمالي</th>" +
+        "</tr></thead><tbody>";
+      d.devices.forEach(function (v) {
+        h += "<tr><td>" + v.dev + "</td><td>" + esc(fmtDur(v.ms)) + "</td><td>" + j(v.total) + "</td></tr>";
+      });
+      h += '</tbody><tfoot><tr><td>الإجمالي</td><td>' +
+        esc(fmtDur(d.devices.reduce(function (s, v) { return s + v.ms; }, 0))) + "</td><td>" +
+        j(d.devices.reduce(function (s, v) { return s + v.total; }, 0)) + "</td></tr></tfoot></table></div>";
+    } else {
+      h += '<p class="ank-note">مفيش وقت لعب متسجل في الوردية دي.</p>';
+    }
+
+    h += '<h3 class="ank-h3">المصروفات</h3><div class="ank-tab">';
+    if (d.expenses.length) {
+      d.expenses.forEach(function (x) { h += row(x.note + " · " + fmtTime(x.at), j(x.amt)); });
+      h += row("إجمالي المصروفات", j(shift.exp));
+    } else {
+      h += '<p class="ank-note">مفيش مصروفات في الوردية دي.</p>';
+    }
+    h += "</div>";
+
+    h += '<div class="ank-bar" style="margin-top:18px">' +
+      '<button type="button" class="ank-btn" data-ank-rep="print">اطبع التقرير</button>' +
+      '<button type="button" class="ank-btn off" data-ank-rep="close">رجوع</button></div>';
+    return h + "</div>";
+  }
+
+  function receiptHTML(shift, d) {
+    var R = function (a, b, c) {
+      return '<div class="rc-r' + (c ? " " + c : "") + '"><span>' + esc(a) + "</span><b>" + esc(b) + "</b></div>";
+    };
+    var h = '<div class="rc-h">EL ANKBOT</div><div class="rc-c">العنكبوت</div>' +
+      '<div class="rc-c rc-s">تقرير وردية ' + num(shift.num) + "</div><div class=\"rc-hr\"></div>";
+    h += R("من " + fmtDate(shift.from) + " " + fmtTime(shift.from), "إلى " + fmtTime(shift.to));
+    h += '<div class="rc-hr"></div>';
+    h += R("رصيد أول الوردية", j(shift.open));
+    if (d) {
+      h += R("مبيعات الوقت", j(d.playSales));
+      h += R("مبيعات المشروبات", j(d.drinksSales));
+      if (d.discount) h += R("خصم", "-" + j(d.discount));
+      if (d.residual) h += R("تسوية (سعر ثابت)", (d.residual > 0 ? "+" : "") + j(d.residual));
+    }
+    h += R("إجمالي المبيعات", j(shift.sales), "rc-t");
+    h += '<div class="rc-hr"></div>';
+    if (d && d.drinks.length) {
+      h += '<div><b>المشروبات</b></div>';
+      d.drinks.forEach(function (x) { h += R(x.name + " × " + x.qty, j(x.money), "rc-s"); });
+      h += '<div class="rc-hr"></div>';
+    }
+    if (d && d.devices.length) {
+      h += '<div><b>الأجهزة</b></div>';
+      d.devices.forEach(function (v) { h += R("جهاز " + v.dev + " · " + fmtDur(v.ms), j(v.total), "rc-s"); });
+      h += '<div class="rc-hr"></div>';
+    }
+    if (!d) h += R("تفاصيل الوردية مش متسجلة", "", "rc-s");
+    h += '<div><b>المصروفات</b></div>';
+    if (d && d.expenses.length) {
+      d.expenses.forEach(function (x) { h += R(x.note, j(x.amt), "rc-s"); });
+    } else {
+      h += R("مفيش مصروفات", "0 ج", "rc-s");
+    }
+    h += R("إجمالي المصروفات", j(shift.exp));
+    h += '<div class="rc-hr"></div>';
+    h += R("المتوقع في الدرج", j(shift.expected));
+    h += R("اللي في الدرج", j(shift.actual));
+    var diff = num(shift.actual) - num(shift.expected);
+    h += R("الفرق", (diff > 0 ? "+" : "") + j(diff), "rc-t");
+    h += '<div class="rc-hr"></div><div class="rc-c rc-s">EL ANKBOT</div>';
+    return h;
+  }
+
+  /* ---------- overlay ---------- */
+  var cur = null;
+
+  function findShift(key) {
+    var shifts = readJSON("ank-shifts.v1", []);
+    if (!Array.isArray(shifts)) return null;
+    for (var i = 0; i < shifts.length; i++) {
+      if (shifts[i] && String(shifts[i].from) === String(key)) return shifts[i];
+    }
+    return null;
+  }
+
+  function openReport(key) {
+    var shift = findShift(key);
+    if (!shift) return;
+    var reports = readJSON(RK, {});
+    var d = reports && reports[String(key)] ? reports[String(key)] : null;
+    if (d && (!d.devices || typeof d.savedAt !== "number")) d = null;
+    cur = { shift: shift, detail: d };
+
+    var el = document.getElementById("ank-report");
+    if (el) el.parentNode.removeChild(el);
+    el = document.createElement("div");
+    el.id = "ank-report";
+    el.setAttribute("dir", "rtl");
+    el.setAttribute("lang", "ar");
+    el.innerHTML = overlayHTML(shift, d);
+    el.addEventListener("click", function (ev) {
+      var t = ev.target;
+      while (t && t !== el && !(t.getAttribute && t.getAttribute("data-ank-rep"))) t = t.parentNode;
+      if (!t || t === el) return;
+      var act = t.getAttribute("data-ank-rep");
+      if (act === "close") closeReport();
+      else if (act === "print") doPrint();
+    });
+    document.body.appendChild(el);
+    window.scrollTo(0, 0);
+    el.scrollTop = 0;
+  }
+
+  function closeReport() {
+    var el = document.getElementById("ank-report");
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    cur = null;
+  }
+
+  function doPrint() {
+    if (!cur) return;
+    var old = document.getElementById("ank-receipt");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+    var box = document.createElement("div");
+    box.id = "ank-receipt";
+    box.innerHTML = receiptHTML(cur.shift, cur.detail);
+    document.body.appendChild(box);
+    setTimeout(function () { window.print(); }, 60);
+  }
+
+  window.addEventListener("afterprint", function () {
+    var old = document.getElementById("ank-receipt");
+    if (old && old.parentNode) old.parentNode.removeChild(old);
+  });
+
+  /* ---------- a report button on every closed shift row ---------- */
+  function injectButtons() {
+    var rows = document.querySelectorAll("#root div.ank-tl");
+    if (!rows.length) return;
+    var shifts = readJSON("ank-shifts.v1", []);
+    if (!Array.isArray(shifts)) shifts = [];
+    var idx = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var st = r.querySelector("span > strong");
+      if (!st || !/^\s*وردية\s+\d+/.test(st.textContent || "")) continue;
+      var shiftIndex = shifts.length - 1 - idx;
+      idx++;
+      var shift = shifts[shiftIndex];
+      if (!shift) continue;
+      var existing = r.querySelector("[data-ank-report-open]");
+      if (existing) {
+        existing.setAttribute("data-key", String(shift.from));
+        continue;
+      }
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "ank-mini";
+      b.setAttribute("data-ank-report-open", "1");
+      b.setAttribute("data-key", String(shift.from));
+      b.setAttribute("aria-label", "تقرير الوردية");
+      b.style.width = "auto";
+      b.style.padding = "0 12px";
+      b.style.fontSize = "14px";
+      b.textContent = "تقرير";
+      r.appendChild(b);
+    }
+  }
+
+  document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    while (t && t !== document && !(t.getAttribute && t.getAttribute("data-ank-report-open"))) t = t.parentNode;
+    if (!t || t === document) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    var k = t.getAttribute("data-key");
+    if (k) openReport(k);
+  }, true);
+
+  var timer = null;
+  function schedule() {
+    if (timer) return;
+    timer = setTimeout(function () {
+      timer = null;
+      try { injectButtons(); } catch (e) {}
+    }, 250);
+  }
+
+  try {
+    var obs = new MutationObserver(schedule);
+    obs.observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(schedule, 2000);
+  schedule();
+})();
+
+</script>
 </body>
 </html>
