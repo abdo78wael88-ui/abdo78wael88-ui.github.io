@@ -1,15 +1,22 @@
 /* EL ANKBOT - live device status for the customer page.
-   Reads the small status file that the owner page publishes.
-   Only device state (free / busy and how long is left) - no money, no names. */
+   Reads the small status messages that the owner page publishes on the
+   shop's open channel (the same ntfy topic the order cards use).
+   Only device state (free / busy and how long is left) - no money, no names.
+
+   Anyone who knows the topic can post to it, so what arrives is treated as
+   data, never as truth: the shape is checked strictly (device 1-8, busy flag,
+   countdown only), a message is only taken when the channel's own server
+   timestamp is newer than the last one we took, and a payload stamped far in
+   the future or far in the past is thrown away so nobody can pin the page. */
 (function () {
   "use strict";
   if (window.__ankLiveStatus) return;
   window.__ankLiveStatus = 1;
 
-  var SRC = "https://gist.githubusercontent.com/abdo78wael88-ui/0f39193d871fdf3fc94c2a1d0d523307/raw/status.json";
-  var POLL_MS = 2000; // visible tab
- var HIDDEN_POLL_MS = 30000; // hidden tab
+  var TOPIC = "https://ntfy.sh/ankbot-orders-7h3k9m2q4xz8"; /* نفس قناة الطلبات */
   var STALE_MS = 15 * 60 * 1000;
+  var K_MARK = "ankbot:ank-status-mark.v1";
+  var BACKOFF = [2000, 5000, 10000, 20000, 30000];
   var ROWS = [
     { name: "تحت", from: 1, to: 4 },
     { name: "فوق", from: 5, to: 8 }
@@ -19,8 +26,10 @@
   var offset = 0;       // server clock - phone clock
   var okAt = 0;         // local ms of last good read
   var bad = false;      // last read failed
-  var gotOk = false;    // we reached the status file at least once
+  var gotOk = false;    // we reached the channel at least once
   var box = null;
+  var mark = 0;         // server time (ms) of the last message we took
+  var es = null, tries = 0, retryTimer = 0;
 
   var css =
     ".ankst-sec{margin-top:28px}" +
@@ -137,31 +146,105 @@
     });
   }
 
-  function load() {
-    var url = SRC + "?cb=" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
-    fetch(url, { cache: "no-store" })
-      .then(function (r) {
-        if (!r.ok) throw new Error("http " + r.status);
-        window.__ankLastFetch = { url: url, age: r.headers.get("age"), date: r.headers.get("date"), at: Date.now() };
- var d = r.headers.get("date");
-        if (d) {
-          var srv = Date.parse(d);
-          if (isFinite(srv)) offset = srv - Date.now();
-        }
-        return r.json();
-      })
-      .then(function (j) {
-        if (!j || typeof j !== "object") throw new Error("bad json");
-        data = j;
-        bad = false;
-        gotOk = true;
-        okAt = Date.now();
-        paint();
-      })
-      .catch(function () {
-        bad = true;
-        paint();
-      });
+  /* ---------------- the channel ---------------- */
+  function readMark() {
+    try { return Number(localStorage.getItem(K_MARK)) || 0; } catch (e) { return 0; }
+  }
+  function saveMark(v) {
+    try { localStorage.setItem(K_MARK, String(v)); } catch (e) {}
+  }
+
+  /* بياخد رسالة من القناة ويرجّع الحالة لو شكلها سليم، وإلا null */
+  function parseStatus(e) {
+    if (!e || e.event !== "message" || typeof e.message !== "string") return null;
+    var raw;
+    try { raw = JSON.parse(e.message); } catch (x) { return null; }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+    if (raw.v !== 1) return null;
+
+    var t = Number(raw.t);
+    if (!isFinite(t) || t <= 0) return null;
+
+    var at = Number(e.time) * 1000;           // وقت سيرفر القناة، مش وقت اللي كتب
+    if (!isFinite(at) || at <= 0) return null;
+    if (t > at + 10 * 60 * 1000) return null; // متبعت بمستقبل بعيد
+    if (t < at - 12 * 60 * 60 * 1000) return null;
+
+    var d = raw.d;
+    if (!d || typeof d !== "object" || Array.isArray(d)) return null;
+
+    var out = {}, keys = Object.keys(d), i, k, rec, u;
+    if (keys.length > 8) return null;
+    for (i = 0; i < keys.length; i++) {
+      k = keys[i];
+      if (!/^[1-8]$/.test(k)) return null;
+      rec = d[k];
+      if (!rec || typeof rec !== "object" || Array.isArray(rec)) return null;
+      u = Number(rec.u);
+      if (!isFinite(u) || u < 0) return null;
+      if (u > at + 12 * 60 * 60 * 1000) return null;
+      if (rec.b) out[k] = { b: 1, u: u > 0 ? u : 0 };
+    }
+    return { v: 1, t: t, d: out, at: at };
+  }
+
+  function accept(e) {
+    var s = parseStatus(e);
+    if (!s) return false;
+    if (s.at < mark) return false;            // أقدم من اللي عندنا - مش بنقبله
+    mark = s.at;
+    saveMark(mark);
+    data = { v: 1, t: s.t, d: s.d };
+    offset = s.at - Date.now();
+    bad = false;
+    gotOk = true;
+    okAt = Date.now();
+    paint();
+    return true;
+  }
+
+  function connect() {
+    if (retryTimer) { clearTimeout(retryTimer); retryTimer = 0; }
+    if (es) { try { es.close(); } catch (e) {} es = null; }
+    if (typeof EventSource === "undefined") { bad = true; paint(); return; }
+
+    var since = mark ? String(Math.floor(mark / 1000) - 60) : "12h";
+    var src;
+    try { src = new EventSource(TOPIC + "/sse?since=" + since); } catch (e) {
+      bad = true; paint(); schedule();
+      return;
+    }
+    es = src;
+
+    src.onopen = function () {
+      tries = 0;
+      gotOk = true;
+      bad = false;
+      paint();
+    };
+    src.onmessage = function (ev) {
+      var e;
+      try { e = JSON.parse(ev.data); } catch (x) { return; }
+      if (!e || e.event !== "message") return;
+      accept(e);
+    };
+    src.onerror = function () {
+      try { src.close(); } catch (e) {}
+      if (es === src) es = null;
+      bad = true;
+      paint();
+      schedule();
+    };
+  }
+
+  function schedule() {
+    if (retryTimer) return;
+    var d = BACKOFF[Math.min(tries, BACKOFF.length - 1)];
+    tries++;
+    retryTimer = setTimeout(function () {
+      retryTimer = 0;
+      connect();
+    }, d);
   }
 
   function start() {
@@ -172,33 +255,35 @@
     document.head.appendChild(style);
     var sec = build();
     host.parentNode.insertBefore(sec, host.nextSibling);
+    mark = readMark();
     paint();
-    load();
- (function tick() {
- setTimeout(function () {
- load();
- tick();
- }, document.hidden ? HIDDEN_POLL_MS : POLL_MS);
- })();
+    connect();
+    /* كل 30 ثانية: لو الوصلة قفلت من غير ما حد يقول، نفتحها تاني */
+    setInterval(function () {
+      if (!es || es.readyState === 2) { tries = 0; connect(); }
+    }, 30000);
     setInterval(function () {
       if (!document.hidden) paint();
     }, 10000);
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden) { paint(); load(); }
+      if (document.hidden) return;
+      paint();
+      if (!es || es.readyState === 2) { tries = 0; connect(); }
     });
     return true;
   }
 
-  var tries = 0;
+  var waitTries = 0;
   (function wait() {
     if (start()) return;
-    if (++tries > 60) return;
+    if (++waitTries > 60) return;
     setTimeout(wait, 100);
   })();
 
   window.__ankLiveStatusApi = {
-    refresh: load,
+    refresh: connect,
     paint: paint,
-    state: function () { return data; }
+    state: function () { return data; },
+    mark: function () { return mark; }
   };
 })();
