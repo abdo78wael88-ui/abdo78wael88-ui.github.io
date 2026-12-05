@@ -76,6 +76,10 @@ body{font-family:system-ui,-apple-system,Segoe UI,Tahoma,Noto Naskh Arabic,Arial
 <script>
 (function(){
 var SHOP_WA='201272996214';
+var TOPIC='ankbot-orders-7h3k9m2q4xz8';   /* اسم الطابور — نفس الاسم في صفحة المحل */
+var QUEUE='https://ntfy.sh/'+TOPIC;
+var OWNER=location.origin+location.pathname.replace(/order\.html.*$/,'');
+function b64u(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');}
 var MENU=[['قهوه',15],['شاي',15],['نسكافيه',20],['المانجه',40],['فروله',40],['جوافه',40],['هوت شوكليت',35]];
 var RATES=[['تحت',20,30],['فوق',40,50]];
 var DEVICES=[1,2,3,4,5,6,7,8];
@@ -167,6 +171,25 @@ var btnWrap=el('div');
 s3.appendChild(btnWrap);
 wrap.appendChild(s3);
 
+function sendOrder(btn,pkt,text){
+  btn.disabled=true;btn.textContent='بيتبعت...';
+  fetch(QUEUE,{method:'POST',headers:{'Content-Type':'text/plain; charset=utf-8'},body:JSON.stringify(pkt)})
+    .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.json();})
+    .then(function(){done(true);})
+    .catch(function(){done(false);});
+  function done(ok){
+    btnWrap.textContent='';
+    var m=el('p','ank-note',ok?'تم ✓ المحل وصله الطلب. استنى التأكيد منه.':'مش قادر أوصل للمحل دلوقتي — ابعت الطلب على واتساب.');
+    if(!ok)m.style.color='#ffb347';
+    btnWrap.appendChild(m);
+    var a=el('a','ank-btn'+(ok?' off':''),'ابعت على واتساب');
+    a.href='https://wa.me/'+SHOP_WA+'?text='+encodeURIComponent(text+'\n'+OWNER+'#o='+b64u(JSON.stringify(pkt)));
+    a.target='_blank';a.rel='noopener';
+    a.style.marginTop='8px';
+    btnWrap.appendChild(a);
+    if(ok)setTimeout(function(){MENU.forEach(function(d){cart[d[0]]=0;});render();},5000);
+  }
+}
 function render(){
   DEVICES.forEach(function(n){devBtns[n].className='ank-dev'+(n===dev?' on':'');});
   var items=MENU.filter(function(d){return cart[d[0]]>0;});
@@ -176,11 +199,21 @@ function render(){
   var ready=dev>0&&items.length>0;
   btnWrap.textContent='';
   if(ready){
+    var pkt={d:dev,i:{},t:Date.now()};
+    items.forEach(function(d){pkt.i[d[0]]=cart[d[0]];});
+    var link=OWNER+'#o='+b64u(JSON.stringify(pkt));
     var text='طلب من جهاز '+dev+':\n'+items.map(function(d){return d[0]+' × '+cart[d[0]];}).join('\n')+'\nالإجمالي: '+sum+' جنيه';
-    var a=el('a','ank-btn','ابعت الطلب على واتساب');
-    a.href='https://wa.me/'+SHOP_WA+'?text='+encodeURIComponent(text);
+    var send=el('button','ank-btn','ابعت الطلب للمحل');
+    send.type='button';
+    send.addEventListener('click',function(){sendOrder(send,pkt,text);});
+    btnWrap.appendChild(send);
+    var a=el('a','ank-btn off','أو على واتساب');
+    a.href='https://wa.me/'+SHOP_WA+'?text='+encodeURIComponent(text+'\n'+link);
     a.target='_blank';a.rel='noopener';
+    a.style.marginTop='8px';
     btnWrap.appendChild(a);
+    var hint=el('p','ank-note','الطلب بيوصل لصفحة المحل على طول. لو مش عارف يوصّل، ابعت على واتساب.');
+    btnWrap.appendChild(hint);
   }else{
     var b=el('button','ank-btn off',dev===0?'اختار رقم الجهاز الأول':'اختار مشروب');
     b.type='button';b.disabled=true;
