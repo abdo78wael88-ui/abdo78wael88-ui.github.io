@@ -29,7 +29,10 @@ body{background:#04070f;color:#e8f4ff;font-family:system-ui,-apple-system,Segoe 
 .freebig.none b{color:#ff8a8a;text-shadow:0 0 18px #ff8a8a55}
 .freebig span{font-size:19px;color:#cfe6ff}
 .dots{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:16px}
-.dot{border:1.5px solid #24405c;border-radius:12px;padding:8px 0;text-align:center;font-size:14px;color:#9fb6cc;background:#0a1224;direction:ltr}
+.dot{border:1.5px solid #24405c;border-radius:12px;padding:7px 2px;text-align:center;font-size:14px;color:#9fb6cc;background:#0a1224;direction:ltr;line-height:1.25}
+.dot small{display:block;font-size:10px;direction:rtl;color:#8fa6c0;margin-top:1px}
+.dot.busy small{color:#ffb0b0}
+.dot.free small{color:#4fd18b}
 .dot.free{border-color:#2f7d4f;color:#4fd18b}
 .dot.busy{border-color:#7d2f2f;color:#ff8a8a}
 .fresh{margin-top:12px;text-align:center;font-size:13px;color:#7b90a5}
@@ -134,13 +137,49 @@ body{background:#04070f;color:#e8f4ff;font-family:system-ui,-apple-system,Segoe 
     return true;
   }
 
+  function minWord(n) {
+    if (n === 1) return "دقيقة";
+    if (n === 2) return "دقيقتين";
+    if (n >= 3 && n <= 10) return "دقايق";
+    return "دقيقة";
+  }
+  function hourWord(n) {
+    if (n === 1) return "ساعة";
+    if (n === 2) return "ساعتين";
+    if (n >= 3 && n <= 10) return "ساعات";
+    return "ساعة";
+  }
+
+  function leftText(n) {
+    var rec = data && data.d && data.d[String(n)];
+    if (!rec || !rec.b || !rec.u) return "مشغول";
+    var ms = rec.u - now();
+    if (ms <= 0) return "مشغول";
+    var m = Math.ceil(ms / 60000);
+    if (m < 60) return "باقي " + m + " " + minWord(m);
+    var h = Math.floor(m / 60), r = m % 60;
+    return "باقي " + h + " " + hourWord(h) + (r ? " و" + r + " " + minWord(r) : "");
+  }
+
   function paint() {
     var free = 0, known = !!(data && data.t);
     for (var n = 1; n <= 8; n++) {
       var b = busyOf(n), el = dotEls[n];
       if (b === null) { el.className = "dot"; el.textContent = "PS" + n; continue; }
-      if (b) { el.className = "dot busy"; el.textContent = "PS" + n; }
-      else { free++; el.className = "dot free"; el.textContent = "PS" + n; }
+      if (b) {
+        el.className = "dot busy";
+        el.textContent = "PS" + n;
+        var small = document.createElement("small");
+        small.textContent = leftText(n);
+        el.appendChild(small);
+      } else {
+        free++;
+        el.className = "dot free";
+        el.textContent = "PS" + n;
+        var s2 = document.createElement("small");
+        s2.textContent = "فاضي";
+        el.appendChild(s2);
+      }
     }
     if (known) {
       freeN.textContent = String(free);

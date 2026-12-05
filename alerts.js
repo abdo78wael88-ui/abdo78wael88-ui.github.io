@@ -299,6 +299,33 @@
     });
   }
 
+  /* ---------------- الوقت الفاضل على كارت كل جهاز ---------------- */
+  function paintCards() {
+    var run = runningMap(), now = Date.now();
+    var btns = document.querySelectorAll("#root button"), i, b, sp, num, n, end, badge;
+    for (i = 0; i < btns.length; i++) {
+      b = btns[i];
+      sp = b.querySelector("span");
+      num = b.querySelector("b");
+      if (!sp || !num) continue;
+      if ((sp.textContent || "").trim() !== "PS") continue;
+      n = (num.textContent || "").trim();
+      badge = b.querySelector(".ank-rem");
+      end = run[n];
+      if (!end) {
+        if (badge && badge.parentNode) badge.parentNode.removeChild(badge);
+        continue;
+      }
+      if (!badge) {
+        badge = document.createElement("i");
+        badge.className = "ank-rem";
+        badge.style.cssText = "display:block;font-style:normal;font-size:12px;color:#7fd0ff;margin-top:2px";
+        b.appendChild(badge);
+      }
+      badge.textContent = "باقي " + fmtLeft(end - now);
+    }
+  }
+
   /* ---------------- الشاشة تفضل مولعة ---------------- */
   var wl = null, wantWake = false;
   function releaseWake() {
@@ -513,6 +540,7 @@
       try { checkWarn(now); } catch (e) {}
       try { tidyWarn(now); } catch (e) {}
       try { checkWake(); } catch (e) {}
+      try { paintCards(); } catch (e) {}
     }, TICK);
 
     setTimeout(function () { try { checkShift(Date.now()); } catch (e) {} }, 4000);
