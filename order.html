@@ -56,6 +56,18 @@ body{font-family:system-ui,-apple-system,Segoe UI,Tahoma,Noto Naskh Arabic,Arial
 .ank-btn{display:inline-flex;align-items:center;justify-content:center}
 @media (min-width: 768px){.ank-wrap{padding:28px 40px 48px}.ank-devs{grid-template-columns:repeat(8,1fr)}.ank-menu{grid-template-columns:repeat(3,1fr)}}
 @media (max-width: 520px){.ank-logo{font-size:32px;letter-spacing:2px}}
+.ank-floorgrp{font-size:16px;font-weight:700;color:#7fd0ff;margin:16px 0 8px;text-shadow:0 0 8px #1e90ff}
+.ank-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ank-flab{display:block;font-size:13px;color:#7fd0ff;margin-bottom:6px}
+.ank-lab{display:block;font-size:13px;color:#7fd0ff;margin:16px 0 6px}
+.ank-input{width:100%;box-sizing:border-box;min-height:48px;padding:0 12px;font:inherit;color:#fff;background:#0a1224;border:1.5px solid #3ab4ff;border-radius:12px;color-scheme:dark}
+.ank-input::placeholder{color:#6f88a3}
+.ank-input::-webkit-calendar-picker-indicator{filter:invert(1) brightness(1.8)}
+.ank-chips{display:flex;flex-wrap:wrap;gap:8px}
+.ank-chip{flex:1 1 auto;min-height:44px;padding:0 14px;font:inherit;color:#fff;background:#0a1224;border:1.5px solid #3ab4ff;border-radius:12px;cursor:pointer}
+.ank-chip.on{background:#123a6e;border-color:#9fdcff;box-shadow:0 0 16px #1e90ff}
+.ank-bprice{padding:14px 0 4px;font-size:17px;color:#fff}
+.ank-bprice b{color:#7fd0ff}
 </style>
 </head>
 <body>
@@ -175,9 +187,141 @@ function render(){
     btnWrap.appendChild(b);
   }
 }
+/* احجز جهاز */
+var s4=el('section','ank-sec');
+s4.appendChild(el('h2','ank-h','احجز جهاز'));
+s4.appendChild(el('p','ank-note','الحجز طلب، والمحل يأكدلك عليه على واتساب.'));
+
+var bDev=0,bDate='',bTime='',bMin=0,bMode='single';
+var bBtns={},bDurBtns={},bModeBtns={};
+var bPriceBox=el('div','ank-bprice');
+var bBtnWrap=el('div');
+bBtnWrap.style.marginTop='12px';
+
+[['تحت',[1,2,3,4]],['فوق',[5,6,7,8]]].forEach(function(g){
+  s4.appendChild(el('div','ank-floorgrp',g[0]));
+  var row=el('div','ank-devs ank-pick');
+  g[1].forEach(function(n){
+    var b=el('button','ank-dev');b.type='button';
+    b.appendChild(el('span',null,'PS'));
+    b.appendChild(el('b',null,String(n)));
+    b.addEventListener('click',function(){bDev=n;renderBook();});
+    bBtns[n]=b;row.appendChild(b);
+  });
+  s4.appendChild(row);
+});
+
+var dt=el('div','ank-two');dt.style.marginTop='16px';
+var dateWrap=el('label');dateWrap.style.display='block';
+dateWrap.appendChild(el('span','ank-flab','اليوم'));
+var dateInp=document.createElement('input');
+dateInp.type='date';dateInp.className='ank-input';
+var today=new Date();
+dateInp.min=today.getFullYear()+'-'+('0'+(today.getMonth()+1)).slice(-2)+'-'+('0'+today.getDate()).slice(-2);
+dateInp.addEventListener('change',function(){bDate=dateInp.value;renderBook();});
+dateWrap.appendChild(dateInp);dt.appendChild(dateWrap);
+var timeWrap=el('label');timeWrap.style.display='block';
+timeWrap.appendChild(el('span','ank-flab','الوقت'));
+var timeInp=document.createElement('input');
+timeInp.type='time';timeInp.className='ank-input';
+timeInp.addEventListener('change',function(){bTime=timeInp.value;renderBook();});
+timeWrap.appendChild(timeInp);dt.appendChild(timeWrap);
+s4.appendChild(dt);
+
+var DURS=[[30,'نص ساعة'],[60,'ساعة'],[120,'ساعتين'],[180,'3 ساعات']];
+s4.appendChild(el('div','ank-lab','المدة'));
+var durChips=el('div','ank-chips');
+DURS.forEach(function(d){
+  var b=el('button','ank-chip',d[1]);b.type='button';
+  b.addEventListener('click',function(){bMin=d[0];renderBook();});
+  bDurBtns[d[0]]=b;durChips.appendChild(b);
+});
+s4.appendChild(durChips);
+
+s4.appendChild(el('div','ank-lab','فردي ولا زوجي'));
+var modeChips=el('div','ank-chips');
+[['single','فردي'],['double','زوجي']].forEach(function(m){
+  var b=el('button','ank-chip',m[1]);b.type='button';
+  b.addEventListener('click',function(){bMode=m[0];renderBook();});
+  bModeBtns[m[0]]=b;modeChips.appendChild(b);
+});
+s4.appendChild(modeChips);
+
+var np=el('div','ank-two');np.style.marginTop='16px';
+var nameWrap=el('label');nameWrap.style.display='block';
+nameWrap.appendChild(el('span','ank-flab','الاسم (اختياري)'));
+var nameInp=document.createElement('input');
+nameInp.type='text';nameInp.className='ank-input';nameInp.placeholder='اسمك';
+nameInp.addEventListener('input',function(){renderBook();});
+nameWrap.appendChild(nameInp);np.appendChild(nameWrap);
+var phoneWrap=el('label');phoneWrap.style.display='block';
+phoneWrap.appendChild(el('span','ank-flab','الموبايل (اختياري)'));
+var phoneInp=document.createElement('input');
+phoneInp.type='tel';phoneInp.className='ank-input';phoneInp.dir='ltr';phoneInp.placeholder='01xxxxxxxxx';
+phoneInp.addEventListener('input',function(){renderBook();});
+phoneWrap.appendChild(phoneInp);np.appendChild(phoneWrap);
+s4.appendChild(np);
+
+s4.appendChild(bPriceBox);
+s4.appendChild(el('p','ank-note','السعر النهائي يتأكد مع المحل قبل ما تبدأ.'));
+s4.appendChild(bBtnWrap);
+wrap.appendChild(s4);
+
+var AR_DAYS=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
+function arDate(v){
+  var p=v.split('-');
+  var d=new Date(Number(p[0]),Number(p[1])-1,Number(p[2]));
+  return AR_DAYS[d.getDay()]+' '+Number(p[2])+'/'+Number(p[1])+'/'+p[0];
+}
+function arTime(v){
+  var p=v.split(':'),h=Number(p[0]),h12=h%12;
+  if(h12===0)h12=12;
+  return h12+':'+p[1]+' '+(h<12?'ص':'م');
+}
+function durLabel(m){return m===30?'نص ساعة':m===60?'ساعة':m===120?'ساعتين':'3 ساعات';}
+function rateOf(dev,mode){var f=dev<=4?0:1;return RATES[f][mode==='single'?1:2];}
+function priceOf(dev,mode,m){return Math.round(rateOf(dev,mode)*m/60);}
+
+function renderBook(){
+  DEVICES.forEach(function(n){bBtns[n].className='ank-dev'+(n===bDev?' on':'');});
+  Object.keys(bDurBtns).forEach(function(k){bDurBtns[k].className='ank-chip'+(Number(k)===bMin?' on':'');});
+  Object.keys(bModeBtns).forEach(function(k){bModeBtns[k].className='ank-chip'+(k===bMode?' on':'');});
+  bPriceBox.textContent='';
+  var ready=bDev>0&&bDate!==''&&bTime!==''&&bMin>0;
+  if(ready){
+    bPriceBox.appendChild(el('span',null,'السعر المتوقع: '));
+    bPriceBox.appendChild(el('b',null,priceOf(bDev,bMode,bMin)+' جنيه'));
+  }else{
+    bPriceBox.appendChild(el('span',null,'اختار الجهاز واليوم والوقت والمدة عشان يبان السعر.'));
+  }
+  bBtnWrap.textContent='';
+  if(ready){
+    var lines=['حجز جهاز جديد',
+      'الجهاز: PS'+bDev+' ('+(bDev<=4?'تحت':'فوق')+')',
+      'اليوم: '+arDate(bDate),
+      'الوقت: '+arTime(bTime),
+      'المدة: '+durLabel(bMin),
+      'فردي ولا زوجي: '+(bMode==='single'?'فردي':'زوجي'),
+      'السعر المتوقع: '+priceOf(bDev,bMode,bMin)+' جنيه'];
+    var nm=(nameInp.value||'').trim();
+    if(nm)lines.push('الاسم: '+nm);
+    var ph=(phoneInp.value||'').trim();
+    if(ph)lines.push('الموبايل: '+ph);
+    lines.push('الحجز محتاج تأكيد من المحل.');
+    var a=el('a','ank-btn','ابعت الحجز على واتساب');
+    a.href='https://wa.me/'+SHOP_WA+'?text='+encodeURIComponent(lines.join('\n'));
+    a.target='_blank';a.rel='noopener';
+    bBtnWrap.appendChild(a);
+  }else{
+    var b=el('button','ank-btn off','كمّل بيانات الحجز');
+    b.type='button';b.disabled=true;
+    bBtnWrap.appendChild(b);
+  }
+}
+renderBook();
+
 render();
 })();
 </script>
 </body>
 </html>
-
