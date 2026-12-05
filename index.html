@@ -1060,5 +1060,271 @@ react-dom/cjs/react-dom.production.min.js:
   };
 })();
 </script>
+<script>
+/* EL ANKBOT - publishes the device status for the customer page.
+   Sends only: device number, busy or free, and the minutes left.
+   Nothing about money, shifts, drinks, names or customers leaves this phone. */
+(function () {
+  "use strict";
+  if (window.__ankStatusPub) return;
+  window.__ankStatusPub = 1;
+
+  var PFX = "ankbot:";
+  var K_KEY = "elankbot:status-key.v1";
+  var GIST = "0f39193d871fdf3fc94c2a1d0d523307";
+  var FILE = "status.json";
+  var API = "https://api.github.com/gists/" + GIST;
+  var NEW_TOKEN_URL = "https://github.com/settings/tokens/new?description=ankbot&scopes=gist";
+  var CUSTOMER_URL = "https://abdo78wael88-ui.github.io/order.html";
+
+  var TICK = 3000;
+  var QUIET = 6000;
+  var BEAT = 4 * 60 * 1000;
+  var BEAT_HIDDEN = 12 * 60 * 1000;
+  var RETRY = 45000;
+
+  var lastMap = null;
+  var pendingMap = null, pendingAt = 0;
+  var lastOkAt = 0, lastErr = "", lastTryAt = 0, sent = 0;
+  var inFlight = false;
+
+  function getKey() {
+    try { return String(localStorage.getItem(K_KEY) || ""); } catch (e) { return ""; }
+  }
+  function setKey(v) {
+    try { if (v) localStorage.setItem(K_KEY, v); else localStorage.removeItem(K_KEY); } catch (e) {}
+  }
+  function readTimers() {
+    try {
+      var v = JSON.parse(localStorage.getItem(PFX + "ank-timers.v2") || "{}");
+      return v && typeof v === "object" ? v : {};
+    } catch (e) { return {}; }
+  }
+
+  function deviceMap() {
+    var timers = readTimers(), now = Date.now(), d = {};
+    for (var n = 1; n <= 8; n++) {
+      var e = timers[String(n)];
+      if (!e) continue;
+      var running = e.stop === undefined;
+      if (running && e.cd && Number(e.cd.end) <= now) running = false;
+      if (!running) continue;
+      d[String(n)] = { b: 1, u: (e.cd && Number(e.cd.end) > now) ? Number(e.cd.end) : 0 };
+    }
+    return d;
+  }
+  function payload() {
+    return { v: 1, t: Date.now(), d: deviceMap() };
+  }
+
+  function send(snap) {
+    var key = getKey();
+    if (!key || inFlight) return;
+    inFlight = true;
+    lastTryAt = Date.now();
+    var body = { files: {} };
+    body.files[FILE] = { content: JSON.stringify(snap) };
+    fetch(API, {
+      method: "PATCH",
+      cache: "no-store",
+      headers: {
+        Authorization: "token " + key,
+        Accept: "application/vnd.github+json",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (r.ok) return true;
+      return r.text().then(function (txt) {
+        var msg = "";
+        try { msg = (JSON.parse(txt) || {}).message || ""; } catch (e) {}
+        var err = new Error(msg || ("HTTP " + r.status));
+        err.status = r.status;
+        throw err;
+      });
+    }).then(function () {
+      lastMap = JSON.stringify(snap.d);
+      lastOkAt = Date.now();
+      lastErr = "";
+      sent++;
+      render();
+    }).catch(function (err) {
+      var s = err && err.status;
+      if (s === 401 || s === 403) lastErr = "المفتاح مرفوض";
+      else if (s === 404) lastErr = "الملف مش موجود";
+      else if (s === 422) lastErr = "البيانات مرفوضة";
+      else lastErr = "مشكلة في النت";
+      render();
+    }).then(function () { inFlight = false; });
+  }
+
+  function tick() {
+    if (!getKey() || inFlight) return;
+    var now = Date.now();
+    var map = JSON.stringify(deviceMap());
+
+    if (lastErr && now - lastTryAt < RETRY) return;
+
+    if (lastMap === null || map !== lastMap) {
+      if (pendingMap !== map) { pendingMap = map; pendingAt = now; }
+      if (now - pendingAt >= QUIET) send(payload());
+    } else {
+      var beat = document.hidden ? BEAT_HIDDEN : BEAT;
+      if (now - lastOkAt >= beat) send(payload());
+    }
+  }
+
+  /* ---------------- the panel ---------------- */
+  var body = null, started = false;
+
+  var css =
+    "#ank-status-panel{margin:26px 20px 40px;padding:18px;border:1.5px solid #3ab4ff;border-radius:14px;background:#04070f;color:#e8f4ff;direction:rtl;text-align:right}" +
+    "#ank-status-panel h2{font-size:19px;margin:0 0 8px;color:#fff;text-shadow:0 0 10px #1e90ff}" +
+    "#ank-status-panel p{margin:0 0 10px;font-size:14px;line-height:1.75;color:#a9c2d8}" +
+    "#ank-status-panel ol{margin:0 0 12px;padding-inline-start:20px;font-size:14px;line-height:1.9;color:#a9c2d8}" +
+    "#ank-status-panel a{color:#7fd0ff;word-break:break-all}" +
+    "#ank-status-panel input{width:100%;box-sizing:border-box;padding:11px;border-radius:10px;border:1px solid #24405c;background:#0a1626;color:#e8f4ff;font-size:14px;direction:ltr}" +
+    "#ank-status-panel button{margin-top:10px;padding:11px 16px;border-radius:10px;border:1px solid #3ab4ff;background:#0d2033;color:#e8f4ff;font-size:15px;font-family:inherit;cursor:pointer}" +
+    "#ank-status-panel button.ghost{border-color:#24405c;color:#a9c2d8;margin-inline-start:8px}" +
+    ".ankst2-ok{color:#4fd18b;font-size:15px;margin:0 0 6px}" +
+    ".ankst2-bad{color:#ff8a8a;font-size:15px;margin:0 0 6px}" +
+    ".ankst2-dim{color:#7b90a5;font-size:13px;margin:6px 0 0}";
+
+  function el(tag, cls, txt) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (txt != null) e.textContent = txt;
+    return e;
+  }
+  function hhmm(ts) {
+    try { return new Date(ts).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" }); }
+    catch (e) { return ""; }
+  }
+  function link(href, txt) {
+    var a = el("a", null, txt);
+    a.href = href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
+  }
+
+  function render() {
+    if (!body) return;
+    body.textContent = "";
+    var key = getKey();
+
+    if (!key) {
+      body.appendChild(el("p", null, "صفحة الزبون تقدر تعرض الأجهزة الفاضية والمشغولة وفاضل كام دقيقة. الصفحة دي بتبعت حالة الأجهزة بس: رقم الجهاز، ومشغول ولا فاضي، والوقت الفاضل. مفيش أي حاجة عن الفلوس أو الورديات أو الزباين."));
+      body.appendChild(el("p", null, "محتاج مفتاح مرة واحدة بس، وبيتحفظ على الموبايل ده لوحده (مش بيتحفظ في الصفحة):"));
+
+      var ol = el("ol");
+      var li1 = el("li");
+      li1.appendChild(document.createTextNode("افتح الرابط ده واعمل مفتاح: "));
+      li1.appendChild(link(NEW_TOKEN_URL, "github.com/settings/tokens/new"));
+      ol.appendChild(li1);
+      ol.appendChild(el("li", null, "في Note اكتب ankbot، وفي Expiration اختار No expiration."));
+      ol.appendChild(el("li", null, "علّم على gist بس، وبعدين اضغط Generate token."));
+      ol.appendChild(el("li", null, "انسخ المفتاح اللي هيظهر (بيظهر مرة واحدة) والصقه هنا."));
+      body.appendChild(ol);
+
+      var inp = el("input");
+      inp.type = "password";
+      inp.placeholder = "ghp_...";
+      inp.autocomplete = "off";
+      inp.spellcheck = false;
+      inp.id = "ankst2-key";
+      body.appendChild(inp);
+
+      var save = el("button", null, "حفظ وشغّل");
+      save.type = "button";
+      save.addEventListener("click", function () {
+        var v = String(inp.value || "").trim();
+        if (!v) { inp.focus(); return; }
+        setKey(v);
+        lastMap = null; lastErr = ""; lastOkAt = 0; pendingMap = null;
+        render();
+        send(payload());
+      });
+      body.appendChild(save);
+      return;
+    }
+
+    var state = el("p", "ankst2-ok");
+    if (lastErr) {
+      state.className = "ankst2-bad";
+      state.textContent = lastErr + " — بيتحاول تاني لوحده.";
+    } else if (lastOkAt) {
+      state.textContent = "بيتنشر ✓ آخر نشر " + hhmm(lastOkAt);
+    } else {
+      state.textContent = "بيتظبط...";
+    }
+    body.appendChild(state);
+
+    var busy = Object.keys(deviceMap()).length;
+    body.appendChild(el("p", "ankst2-dim", busy ? (busy + " جهاز مشغول دلوقتي، وده اللي ظاهر للزبون.") : "كل الأجهزة فاضية دلوقتي، وده اللي ظاهر للزبون."));
+
+    var open = el("button", "ghost", "افتح صفحة الزبون");
+    open.type = "button";
+    open.addEventListener("click", function () { window.open(CUSTOMER_URL, "_blank", "noopener"); });
+    body.appendChild(open);
+
+    var change = el("button", "ghost", "غيّر المفتاح");
+    change.type = "button";
+    change.addEventListener("click", function () {
+      setKey("");
+      lastMap = null; lastOkAt = 0; lastErr = "";
+      render();
+    });
+    body.appendChild(change);
+
+    body.appendChild(el("p", "ankst2-dim", "النشر بيشتغل طول ما الصفحة دي مفتوحة. لو قفلتها، صفحة الزبون هتقول إن الحالة قديمة."));
+  }
+
+  function buildPanel() {
+    if (document.getElementById("ank-status-panel")) return true;
+    var style = document.createElement("style");
+    style.textContent = css;
+    document.head.appendChild(style);
+
+    var panel = el("section");
+    panel.id = "ank-status-panel";
+    panel.appendChild(el("h2", null, "حالة الأجهزة في صفحة الزبون"));
+    body = el("div");
+    panel.appendChild(body);
+    document.body.appendChild(panel);
+    render();
+    return true;
+  }
+
+  function boot() {
+    if (started) return;
+    started = true;
+    buildPanel();
+    tick();
+    setInterval(tick, TICK);
+    setInterval(function () { if (!document.hidden) render(); }, 30000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) { tick(); render(); }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", boot);
+  } else {
+    boot();
+  }
+
+  window.__ankStatusPub = {
+    map: deviceMap,
+    payload: payload,
+    send: send,
+    tick: tick,
+    render: render,
+    hasKey: function () { return !!getKey(); },
+    state: function () { return { lastErr: lastErr, lastOkAt: lastOkAt, sent: sent }; }
+  };
+})();
+
+</script>
 </body>
 </html>
