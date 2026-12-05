@@ -503,5 +503,562 @@ react-dom/cjs/react-dom.production.min.js:
 })();
 
 </script>
+<script>
+/* EL ANKBOT - backup, restore and automatic snapshots. Copies the app's own stored data exactly; never recomputes a number. */
+(function () {
+  "use strict";
+  if (window.__ankBackup) return;
+  window.__ankBackup = 1;
+
+  var PFX = "ankbot:";
+  var SNAP = "ank-snapshots.v1";
+  var K_SHIFTS = "ank-shifts.v1";
+  var MAX_SNAPS = 8;
+  var MAX_SNAP_BYTES = 1600000;
+
+  /* ---------- reading the app's storage ---------- */
+  function appKeys() {
+    var out = [];
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf(PFX) === 0 && k !== PFX + SNAP) out.push(k);
+      }
+    } catch (e) {}
+    out.sort();
+    return out;
+  }
+
+  function collect() {
+    var keys = appKeys(), data = {}, bytes = 0;
+    keys.forEach(function (k) {
+      try {
+        var v = localStorage.getItem(k);
+        if (v != null) { data[k] = v; bytes += k.length + v.length; }
+      } catch (e) {}
+    });
+    return { keys: keys, data: data, bytes: bytes };
+  }
+
+  function num(x) { var n = Number(x); return isFinite(n) ? n : 0; }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
+    });
+  }
+  function two(n) { return (n < 10 ? "0" : "") + n; }
+  function stamp(ts) {
+    var d = new Date(ts);
+    return d.toLocaleDateString("en-CA") + " · " + two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function dayStamp(ts) {
+    var d = new Date(ts);
+    return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate());
+  }
+  function kb(n) { return Math.max(1, Math.round(num(n) / 1024)) + " كيلو"; }
+
+  /* ---------- what is inside a set of raw key/values ---------- */
+  function summaryOf(data) {
+    function get(k, dflt) {
+      var raw = data[PFX + k];
+      if (raw == null) return dflt;
+      try { var v = JSON.parse(raw); return v == null ? dflt : v; } catch (e) { return dflt; }
+    }
+    function list(k) { var v = get(k, []); return Array.isArray(v) ? v : []; }
+
+    var shifts = list("ank-shifts.v1");
+    var log = list("ank-log.v2");
+    var exp = list("ank-exp.v1");
+    var prices = get("ank-prices.v2", {});
+    var extra = list("ank-extra.v2");
+    var devs = {}, sales = 0;
+    log.forEach(function (e) { if (e) { devs[num(e.dev)] = 1; sales += num(e.total); } });
+
+    return {
+      shifts: shifts.length,
+      log: log.length,
+      expenses: exp.length,
+      prices: prices && typeof prices === "object" && !Array.isArray(prices) ? Object.keys(prices).length : 0,
+      extra: extra.length,
+      devices: Object.keys(devs).length,
+      sales: sales,
+      lastShift: shifts.length ? shifts[shifts.length - 1] : null,
+      keys: Object.keys(data).length
+    };
+  }
+
+  /* ---------- the backup file ---------- */
+  function buildBackup() {
+    var now = Date.now();
+    var c = collect();
+    return {
+      app: "el-ankbot",
+      kind: "backup",
+      version: 1,
+      exportedAt: new Date(now).toISOString(),
+      exportedAtLocal: stamp(now),
+      counts: summaryOf(c.data),
+      keys: c.keys,
+      data: c.data
+    };
+  }
+
+  function downloadText(text, name) {
+    try {
+      var blob = new Blob([text], { type: "application/json" });
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = name;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () {
+        try { a.parentNode && a.parentNode.removeChild(a); } catch (e) {}
+        try { URL.revokeObjectURL(url); } catch (e) {}
+      }, 5000);
+      return true;
+    } catch (e) { return false; }
+  }
+
+  function doExport() {
+    var b = buildBackup();
+    if (!Object.keys(b.data).length) {
+      msg("مفيش بيانات لسه تتحفظ. أول ما تسجل وردية أو مصروف، اعمل النسخة.", "bad");
+      return;
+    }
+    var text = JSON.stringify(b, null, 1);
+    var name = "elankbot-backup-" + dayStamp(Date.now()) + ".json";
+    var file = null;
+    try { file = new File([text], name, { type: "application/json" }); } catch (e) {}
+
+    var canShare = false;
+    try {
+      canShare = !!(file && navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share);
+    } catch (e) { canShare = false; }
+
+    if (canShare) {
+      msg("اختر «حفظ في Files» أو درايف من القائمة اللي هتفتح.", "ok");
+      try {
+        navigator.share({ files: [file], title: "نسخة احتياطية - EL ANKBOT" }).then(function () {
+          msg("اتحفظت النسخة. لو ظهرت قائمة تانية اختار المكان اللي تحب تحفظ فيه.", "ok");
+        }, function (err) {
+          if (err && err.name === "AbortError") { msg("مفيش حاجة اتحفظت، انت قفلت القائمة. دوس تاني لو عايز.", ""); return; }
+          if (downloadText(text, name)) msg("الملف اتنزّل: " + name, "ok");
+          else msg("المتصفح مش عارف يحفظ الملف. جرّب من سفاري أو كروم.", "bad");
+        });
+        return;
+      } catch (e) {}
+    }
+
+    if (downloadText(text, name)) {
+      msg("الملف اتنزّل: " + name + " · هتلاقيه في «التنزيلات» أو Files ← Downloads. احفظه على درايف أو ابعته لنفسك.", "ok");
+    } else {
+      msg("المتصفح مش عارف يحفظ الملف. جرّب من سفاري أو كروم.", "bad");
+    }
+  }
+
+  /* ---------- automatic snapshots inside the browser ---------- */
+  function readSnaps() {
+    var v = null;
+    try { v = JSON.parse(localStorage.getItem(PFX + SNAP) || "[]"); } catch (e) { v = null; }
+    if (!Array.isArray(v)) return [];
+    return v.filter(function (x) { return x && x.data && typeof x.at === "number"; });
+  }
+
+  function writeSnaps(list) {
+    try {
+      localStorage.setItem(PFX + SNAP, JSON.stringify(list));
+      return true;
+    } catch (e) {
+      try {
+        var half = list.slice(Math.ceil(list.length / 2));
+        localStorage.setItem(PFX + SNAP, JSON.stringify(half));
+        return true;
+      } catch (e2) { return false; }
+    }
+  }
+
+  var restoring = false;
+
+  function snapshotAll(label, extra) {
+    if (restoring) return null;
+    var c = collect();
+    var s = summaryOf(c.data);
+    var rec = {
+      at: Date.now(),
+      label: label || "قفل وردية",
+      num: extra && extra.num != null ? num(extra.num) : (s.lastShift ? num(s.lastShift.num) : 0),
+      shifts: s.shifts,
+      log: s.log,
+      expenses: s.expenses,
+      size: c.bytes,
+      data: c.data
+    };
+    var snaps = readSnaps();
+    snaps.push(rec);
+    while (snaps.length > MAX_SNAPS) snaps.shift();
+    var total = snaps.reduce(function (t, x) { return t + num(x.size); }, 0);
+    while (snaps.length > 1 && total > MAX_SNAP_BYTES) { var g = snaps.shift(); total -= num(g.size); }
+    writeSnaps(snaps);
+    return rec;
+  }
+
+  function installHook() {
+    try {
+      var orig = Storage.prototype.setItem;
+      if (orig.__ankBackupWrapped) return;
+      var wrapped = function (key, val) {
+        var before = null;
+        if (key === PFX + K_SHIFTS) {
+          try {
+            var p = JSON.parse(localStorage.getItem(key) || "[]");
+            before = Array.isArray(p) ? p.length : 0;
+          } catch (e) { before = 0; }
+        }
+        var r = orig.apply(this, arguments);
+        if (key === PFX + K_SHIFTS && !restoring) {
+          try {
+            var n = JSON.parse(val);
+            if (Array.isArray(n) && n.length > (before || 0)) {
+              var last = n[n.length - 1] || {};
+              snapshotAll("قفل وردية", { num: num(last.num) });
+              refreshSnapsIfOpen();
+            }
+          } catch (e) {}
+        }
+        return r;
+      };
+      wrapped.__ankBackupWrapped = 1;
+      Storage.prototype.setItem = wrapped;
+    } catch (e) {}
+  }
+
+  /* ---------- restore ---------- */
+  function applyData(data) {
+    var keys = Object.keys(data || {}).filter(function (k) {
+      return typeof k === "string" && k.indexOf(PFX) === 0 && k !== PFX + SNAP;
+    });
+    if (!keys.length) return false;
+
+    snapshotAll("قبل الرجوع", {});
+
+    restoring = true;
+    try {
+      appKeys().forEach(function (k) {
+        if (keys.indexOf(k) < 0) { try { localStorage.removeItem(k); } catch (e) {} }
+      });
+      keys.forEach(function (k) {
+        try { localStorage.setItem(k, String(data[k])); } catch (e) {}
+      });
+    } finally {
+      restoring = false;
+    }
+    return true;
+  }
+
+  function parseBackupText(text) {
+    var o = null;
+    try { o = JSON.parse(text); } catch (e) { return { error: "الملف ده مش ملف نسخة احتياطية." }; }
+    if (!o || typeof o !== "object" || !o.data || typeof o.data !== "object") {
+      return { error: "الملف ده مش ملف نسخة احتياطية من البرنامج." };
+    }
+    var data = {}, n = 0;
+    Object.keys(o.data).forEach(function (k) {
+      if (typeof k === "string" && k.indexOf(PFX) === 0 && k !== PFX + SNAP && typeof o.data[k] === "string") {
+        data[k] = o.data[k];
+        n++;
+      }
+    });
+    if (!n) return { error: "الملف مفيهوش بيانات المحل." };
+    return {
+      data: data,
+      counts: summaryOf(data),
+      exportedAt: o.exportedAtLocal || (o.exportedAt ? stamp(Date.parse(o.exportedAt)) : "غير معروف"),
+      size: text.length
+    };
+  }
+
+  /* ---------- overlay ---------- */
+  var pending = null;
+
+  var lastMsg = { text: "", cls: "" };
+
+  function paintMsg() {
+    var el = document.getElementById("ank-bk-msg");
+    if (!el) return;
+    el.textContent = lastMsg.text;
+    el.className = "ank-note";
+    if (lastMsg.cls === "ok") el.style.color = "#00e676";
+    else if (lastMsg.cls === "bad") el.style.color = "#ff3d71";
+    else el.style.color = "";
+  }
+
+  function msg(text, cls) {
+    lastMsg = { text: text || "", cls: cls || "" };
+    paintMsg();
+  }
+
+  function card(label, value) {
+    return '<div class="ank-stat"><span>' + esc(label) + "</span><b>" + esc(value) + "</b></div>";
+  }
+
+  function nowSummaryHTML() {
+    var s = summaryOf(collect().data);
+    var h = '<div class="ank-cards">';
+    h += card("ورديات متسجلة", s.shifts);
+    h += card("سطور في السجل", s.log);
+    h += card("مصروفات", s.expenses);
+    h += card("مبيعات مسجلة", s.sales + " ج");
+    h += "</div>";
+    return h;
+  }
+
+  function snapsHTML() {
+    var snaps = readSnaps();
+    if (!snaps.length) {
+      return '<p class="ank-note">مفيش نسخ تلقائية لسه. أول ما تقفل وردية، الصفحة هتحفظ نسخة كاملة من البيانات لوحدها هنا.</p>';
+    }
+    var h = "";
+    for (var i = snaps.length - 1; i >= 0; i--) {
+      var s = snaps[i];
+      h += '<div class="ank-tl" data-snap="' + i + '">' +
+        '<span><strong>' + esc(stamp(s.at)) + '</strong>' +
+        '<br><small style="color:#8fa6c0">' + esc(s.label || "قفل وردية") +
+        (s.num ? " · وردية " + s.num : "") +
+        " · " + num(s.shifts) + " وردية · " + num(s.log) + " سطر · " + num(s.expenses) + " مصروف</small></span>" +
+        '<button type="button" class="ank-btn off" data-ank-bk="snap" data-idx="' + i + '">رجّع</button>' +
+        "</div>";
+    }
+    return h;
+  }
+
+  function previewHTML() {
+    if (!pending) return "";
+    var p = pending.counts;
+    var cur = summaryOf(collect().data);
+    var h = '<div class="ank-tab" style="margin-top:10px">';
+    h += '<div class="ank-tl"><span><strong>النسخة دي من ' + esc(pending.exportedAt) + "</strong>" +
+      "<br><small style=\"color:#8fa6c0\">" + esc(pending.fileName || "ملف نسخة") + " · " + kb(pending.size) + "</small></span></div>";
+    h += '<div class="ank-tl"><span>ورديات متسجلة</span><b>' + p.shifts + " <small style=\"color:#8fa6c0\">(عندك دلوقتي " + cur.shifts + ")</small></b></div>";
+    h += '<div class="ank-tl"><span>سطور في السجل</span><b>' + p.log + " <small style=\"color:#8fa6c0\">(عندك " + cur.log + ")</small></b></div>";
+    h += '<div class="ank-tl"><span>مصروفات</span><b>' + p.expenses + " <small style=\"color:#8fa6c0\">(عندك " + cur.expenses + ")</small></b></div>";
+    h += '<div class="ank-tl"><span>أسعار معدّلة</span><b>' + p.prices + "</b></div>";
+    h += '<div class="ank-tl"><span>مشروبات مضافة</span><b>' + p.extra + "</b></div>";
+    h += "</div>";
+    h += '<div class="ank-warn" style="margin-top:10px">لو رجّعت النسخة دي، كل البيانات اللي عندك دلوقتي هتتبدل باللي في الملف. هعمل نسخة من الوضع الحالي الأول، فتقدر ترجع فيها.</div>';
+    h += '<div class="ank-bar" style="margin-top:12px">' +
+      '<button type="button" class="ank-btn" data-ank-bk="confirm">رجّع النسخة دي</button>' +
+      '<button type="button" class="ank-btn off" data-ank-bk="cancel">إلغاء</button></div>';
+    return h;
+  }
+
+  function overlayHTML() {
+    var h = '<div class="ank-wrap">';
+    h += '<div class="ank-bar">' +
+      '<button type="button" class="ank-btn off" data-ank-bk="close">رجوع</button></div>';
+    h += '<div class="ank-head" style="padding:0 0 4px"><div class="ank-logo">EL ANKBOT</div>' +
+      '<div class="ank-sub">النسخة الاحتياطية</div></div>';
+
+    h += '<h3 class="ank-h3">اللي عندك دلوقتي</h3>';
+    h += nowSummaryHTML();
+
+    h += '<h3 class="ank-h3">نزّل نسخة على جهازك</h3>';
+    h += '<div class="ank-tab">';
+    h += '<p class="ank-note" style="margin-top:0">الملف ده فيه كل حاجة: الأجهزة والفترات، المشروبات، سجل اليوم، الورديات المقفولة وتقاريرها، المصروفات والأسعار. هو اللي بيرجّعلك شغلك لو المتصفح اتمسح أو غيّرت الموبايل.</p>';
+    h += '<div class="ank-bar"><button type="button" class="ank-btn" data-ank-bk="export">نزّل نسخة احتياطية</button></div>';
+    h += '<p class="ank-note">بعد التنزيل: الملف بيروح في «التنزيلات» أو Files ← Downloads. احفظه على درايف أو ابعته لنفسك على واتساب، عشان يبقى بعيد عن الموبايل.</p>';
+    h += "</div>";
+
+    h += '<h3 class="ank-h3">رجّع من ملف</h3>';
+    h += '<div class="ank-tab">';
+    h += '<p class="ank-note" style="margin-top:0">اختار ملف النسخة، هوريك اللي جواه الأول، ومش هيحصل حاجة غير لما توافق.</p>';
+    h += '<div class="ank-bar"><button type="button" class="ank-btn off" data-ank-bk="pick">اختار ملف النسخة</button></div>';
+    h += '<input type="file" id="ank-bk-file" accept=".json,application/json" style="position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0">';
+    h += "</div>";
+    h += '<div id="ank-bk-preview">' + previewHTML() + "</div>";
+
+    h += '<h3 class="ank-h3">نسخ تلقائية جوه الصفحة</h3>';
+    h += '<div class="ank-tab">';
+    h += '<p class="ank-note" style="margin-top:0">كل ما تقفل وردية، الصفحة بتحفظ نسخة كاملة لوحدها هنا (آخر ' + MAX_SNAPS + ' نسخ). لو مسحت حاجة بالغلط، ارجع لواحدة منها.</p>';
+    h += '<div id="ank-bk-snaps">' + snapsHTML() + "</div>";
+    h += "</div>";
+
+    h += '<p class="ank-note" id="ank-bk-msg" style="min-height:18px;margin-top:14px"></p>';
+    h += '<div class="ank-bar" style="margin-top:8px"><button type="button" class="ank-btn off" data-ank-bk="close">رجوع</button></div>';
+    return h + "</div>";
+  }
+
+  function openBackup() {
+    lastMsg = { text: "", cls: "" };
+    var el = document.getElementById("ank-backup");
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+    el = document.createElement("div");
+    el.id = "ank-backup";
+    el.setAttribute("dir", "rtl");
+    el.setAttribute("lang", "ar");
+    el.style.cssText = "position:fixed;inset:0;top:0;left:0;right:0;bottom:0;z-index:9996;background:#04070f;overflow-y:auto;-webkit-overflow-scrolling:touch";
+    el.innerHTML = overlayHTML();
+    el.addEventListener("click", onClick);
+    el.addEventListener("change", onChange);
+    document.body.appendChild(el);
+    window.scrollTo(0, 0);
+    el.scrollTop = 0;
+  }
+
+  function closeBackup() {
+    var el = document.getElementById("ank-backup");
+    if (el && el.parentNode) el.parentNode.removeChild(el);
+  }
+
+  function rerender() {
+    var el = document.getElementById("ank-backup");
+    if (!el) return;
+    var sc = el.scrollTop;
+    el.innerHTML = overlayHTML();
+    el.scrollTop = sc;
+    paintMsg();
+  }
+
+  function refreshSnapsIfOpen() {
+    var el = document.getElementById("ank-bk-snaps");
+    if (el) el.innerHTML = snapsHTML();
+  }
+
+  function onClick(ev) {
+    var t = ev.target;
+    while (t && t !== document && !(t.getAttribute && t.getAttribute("data-ank-bk"))) t = t.parentNode;
+    if (!t || t === document) return;
+    var act = t.getAttribute("data-ank-bk");
+
+    if (act === "close") { ev.preventDefault(); closeBackup(); return; }
+    if (act === "export") { ev.preventDefault(); doExport(); return; }
+    if (act === "pick") {
+      ev.preventDefault();
+      var inp = document.getElementById("ank-bk-file");
+      if (inp) inp.click();
+      return;
+    }
+    if (act === "cancel") {
+      ev.preventDefault();
+      pending = null;
+      rerender();
+      return;
+    }
+    if (act === "confirm") {
+      ev.preventDefault();
+      if (!pending) return;
+      if (t.getAttribute("data-armed") !== "1") {
+        t.setAttribute("data-armed", "1");
+        t.textContent = "متأكد؟ البيانات الحالية هتتبدل";
+        return;
+      }
+      var data = pending.data;
+      if (applyData(data)) {
+        msg("تم الرجوع للنسخة. الصفحة هتعيد التحميل.", "ok");
+        setTimeout(function () { location.reload(); }, 500);
+      } else {
+        msg("الملف مفيهوش بيانات. مفيش حاجة اتغيرت.", "bad");
+      }
+      return;
+    }
+    if (act === "snap") {
+      ev.preventDefault();
+      var idx = Number(t.getAttribute("data-idx"));
+      var snaps = readSnaps();
+      var rec = snaps[idx];
+      if (!rec) return;
+      if (t.getAttribute("data-armed") !== "1") {
+        t.setAttribute("data-armed", "1");
+        t.textContent = "متأكد؟";
+        return;
+      }
+      if (applyData(rec.data)) {
+        msg("تم الرجوع لنسخة " + stamp(rec.at) + ". الصفحة هتعيد التحميل.", "ok");
+        setTimeout(function () { location.reload(); }, 500);
+      } else {
+        msg("النسخة دي مفيهاش بيانات.", "bad");
+      }
+      return;
+    }
+  }
+
+  function onChange(ev) {
+    var inp = ev.target;
+    if (!inp || inp.id !== "ank-bk-file") return;
+    var f = inp.files && inp.files[0];
+    if (!f) return;
+    msg("بقرا الملف...", "");
+    var reader = new FileReader();
+    reader.onload = function () {
+      var p = parseBackupText(String(reader.result || ""));
+      if (p.error) {
+        pending = null;
+        msg(p.error, "bad");
+        rerender();
+        return;
+      }
+      p.fileName = f.name;
+      pending = p;
+      msg("الملف اتقرا. شوف اللي جواه تحت، ومفيش حاجة اتغيرت لسه.", "ok");
+      rerender();
+    };
+    reader.onerror = function () { msg("مش قادر أقرا الملف ده.", "bad"); };
+    try { reader.readAsText(f); } catch (e) { msg("مش قادر أقرا الملف ده.", "bad"); }
+  }
+
+  /* ---------- a tab in the app's own nav ---------- */
+  function injectButton() {
+    var bars = document.querySelectorAll("#root div.ank-bar");
+    if (!bars.length) return;
+    var bar = bars[0];
+    if (!bar || bar.querySelector("[data-ank-backup-open]")) return;
+    var b = document.createElement("button");
+    b.type = "button";
+    b.className = "ank-tbtn";
+    b.setAttribute("data-ank-backup-open", "1");
+    b.setAttribute("aria-label", "نسخة احتياطية");
+    b.textContent = "نسخة احتياطية";
+    bar.appendChild(b);
+  }
+
+  document.addEventListener("click", function (ev) {
+    var t = ev.target;
+    while (t && t !== document && !(t.getAttribute && t.getAttribute("data-ank-backup-open"))) t = t.parentNode;
+    if (!t || t === document) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    openBackup();
+  }, true);
+
+  var timer = null;
+  function schedule() {
+    if (timer) return;
+    timer = setTimeout(function () {
+      timer = null;
+      try { injectButton(); } catch (e) {}
+    }, 250);
+  }
+
+  try {
+    var obs = new MutationObserver(schedule);
+    obs.observe(document.body, { childList: true, subtree: true });
+  } catch (e) {}
+  setInterval(schedule, 2000);
+  installHook();
+  schedule();
+
+  /* kept for checking the build; harmless */
+  window.__ankBackupApi = {
+    build: buildBackup,
+    summary: function () { return summaryOf(collect().data); },
+    snapshots: readSnaps,
+    snapshotNow: snapshotAll,
+    parse: parseBackupText,
+    apply: applyData
+  };
+})();
+</script>
 </body>
 </html>
