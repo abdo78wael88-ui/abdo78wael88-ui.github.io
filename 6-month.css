@@ -1,0 +1,9 @@
+#ank-month{position:fixed;top:0;left:0;right:0;bottom:0;inset:0;z-index:9998;background:#04070f;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#ank-month .ank-wrap{min-height:100%;box-sizing:border-box;padding-bottom:44px}
+#ank-month .ank-monlab{min-width:96px;text-align:center;font-size:17px;color:#fff}
+#ank-month .ank-monpick{max-width:280px;margin:2px auto 0}
+#ank-month select{font:inherit;font-size:16px;min-height:44px;padding:8px 12px;border-radius:10px;border:1.5px solid #3ab4ff;background:#0a1224;color:#fff;width:100%;box-sizing:border-box}
+#ank-month .ank-stat b{font-size:16px;line-height:1.4;word-break:break-word}
+#ank-month .ank-stat b small{display:block;font-size:12px;font-weight:400;color:#b9d6f2;margin-top:2px}
+#ank-month .ank-table{min-width:0}
+@media (max-width:520px){#ank-month .ank-table{font-size:12px}#ank-month .ank-table th,#ank-month .ank-table td{padding:8px 3px}}
