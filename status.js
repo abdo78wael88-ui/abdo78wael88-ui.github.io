@@ -7,7 +7,7 @@
   window.__ankLiveStatus = 1;
 
   var SRC = "https://gist.githubusercontent.com/abdo78wael88-ui/0f39193d871fdf3fc94c2a1d0d523307/raw/status.json";
-  var POLL_MS = 20000;
+  var POLL_MS = 5000;
   var STALE_MS = 15 * 60 * 1000;
   var ROWS = [
     { name: "تحت", from: 1, to: 4 },
