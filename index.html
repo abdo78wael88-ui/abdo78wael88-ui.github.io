@@ -1080,7 +1080,7 @@ react-dom/cjs/react-dom.production.min.js:
   var TICK = 1000;
   var CHANGE_GAP = 1500;
   var BEAT = 5000;
-  var BEAT_HIDDEN = 60000;
+  var BEAT_HIDDEN = 15000;
   var RETRY = 45000;
 
   var lastMap = null;
@@ -1156,6 +1156,16 @@ react-dom/cjs/react-dom.production.min.js:
       else lastErr = "مشكلة في النت";
       render();
     }).then(function () { inFlight = false; });
+  }
+
+  /* iOS can freeze the page mid-request: publish right away when it wakes up */
+  function kick() {
+    if (!getKey()) return;
+    var n = Date.now();
+    if (inFlight && n - lastTryAt > 8000) inFlight = false;
+    if (inFlight || n - lastTryAt < 800) return;
+    lastErr = "";
+    send(payload());
   }
 
   function tick() {
@@ -1303,8 +1313,9 @@ react-dom/cjs/react-dom.production.min.js:
     setInterval(tick, TICK);
     setInterval(function () { if (!document.hidden) render(); }, 30000);
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden) { tick(); render(); }
+      if (!document.hidden) { kick(); tick(); render(); }
     });
+    window.addEventListener("focus", function () { kick(); });
   }
 
   if (document.readyState === "loading") {
