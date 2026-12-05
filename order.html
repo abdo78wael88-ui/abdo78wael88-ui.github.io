@@ -66,6 +66,10 @@ body{font-family:system-ui,-apple-system,Segoe UI,Tahoma,Noto Naskh Arabic,Arial
 .ank-chips{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .ank-chip{min-height:44px;padding:0 14px;font:inherit;color:#fff;background:#0a1224;border:1.5px solid #3ab4ff;border-radius:12px;cursor:pointer}
 .ank-chip.on{background:#123a6e;border-color:#9fdcff;box-shadow:0 0 16px #1e90ff}
+.ank-lock{display:flex;flex-direction:column;align-items:center;gap:2px;padding:16px 14px;border:1.5px solid #9fdcff;border-radius:14px;background:#123a6e;box-shadow:0 0 18px #1e90ffaa}
+.ank-lock span{font-size:13px;color:#bcdcff}
+.ank-lock b{font-size:34px;color:#fff;direction:ltr;letter-spacing:1px}
+.ank-lock em{font-style:normal;font-size:13px;color:#bcdcff;text-align:center}
 .ank-bprice{padding:14px 0 4px;font-size:17px;color:#fff}
 .ank-bprice b{color:#7fd0ff}
 </style>
@@ -83,7 +87,10 @@ function b64u(s){return btoa(unescape(encodeURIComponent(s))).replace(/\+/g,'-')
 var MENU=[['قهوه',15],['شاي',15],['نسكافيه',20],['المانجه',40],['فروله',40],['جوافه',40],['هوت شوكليت',35]];
 var RATES=[['تحت',20,30],['فوق',40,50]];
 var DEVICES=[1,2,3,4,5,6,7,8];
-var dev=0, cart={};
+/* لو الصفحة اتفتحت من كود QR بتاع جهاز، رقم الجهاز بيتحدد لوحده
+   والزبون مبيقدرش يغيّره — الطلب بيروح للجهاز اللي هو قاعد عليه بس. */
+var QR_DEV=(function(){var m=/[?&]dev=(\d{1,2})/.exec(location.search||'');var n=m?Number(m[1]):0;return (n>=1&&n<=8&&n===Math.floor(n))?n:0;})();
+var dev=QR_DEV, cart={};
 
 function el(tag,cls,txt){var e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
 
@@ -128,7 +135,16 @@ wrap.appendChild(s2);
 /* اطلب مشروب */
 var s3=el('section','ank-sec');
 s3.appendChild(el('h2','ank-h','اطلب مشروب'));
-s3.appendChild(el('p','ank-note','1. اختار رقم جهازك. 2. اختار المشروبات. 3. ابعت الطلب للمحل.'));
+if(QR_DEV){
+  var lockBox=el('div','ank-lock');
+  lockBox.appendChild(el('span',null,'الجهاز بتاعك'));
+  lockBox.appendChild(el('b',null,'PS '+QR_DEV));
+  lockBox.appendChild(el('em',null,'الطلب بيتبعت لصاحب المحل على الجهاز ده'));
+  s3.appendChild(lockBox);
+  s3.appendChild(el('p','ank-note','اختار المشروبات وابعت الطلب — مش محتاج تختار رقم جهاز.'));
+}else{
+  s3.appendChild(el('p','ank-note','1. اختار رقم جهازك. 2. اختار المشروبات. 3. ابعت الطلب للمحل.'));
+}
 var devs=el('div','ank-devs ank-pick');
 var devBtns={};
 DEVICES.forEach(function(n){
@@ -140,6 +156,7 @@ DEVICES.forEach(function(n){
   devBtns[n]=b;
   devs.appendChild(b);
 });
+if(QR_DEV)devs.style.display='none';
 s3.appendChild(devs);
 
 var menu=el('div','ank-menu');
@@ -298,7 +315,8 @@ s4.appendChild(np);
 s4.appendChild(bPriceBox);
 s4.appendChild(el('p','ank-note','السعر النهائي يتأكد مع المحل قبل ما تبدأ.'));
 s4.appendChild(bBtnWrap);
-wrap.appendChild(s4);
+/* صفحة الكود: طلب بس، من غير حجز */
+if(!QR_DEV)wrap.appendChild(s4);
 
 var AR_DAYS=['الأحد','الاثنين','الثلاثاء','الأربعاء','الخميس','الجمعة','السبت'];
 function arDate(v){
