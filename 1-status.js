@@ -18,6 +18,7 @@
   var offset = 0;       // server clock - phone clock
   var okAt = 0;         // local ms of last good read
   var bad = false;      // last read failed
+  var gotOk = false;    // we reached the status file at least once
   var box = null;
 
   var css =
@@ -48,7 +49,7 @@
   function now() { return Date.now() + offset; }
 
   function fmtLeft(ms) {
-    var m = Math.ceil(ms / 60000);
+    var m = Math.round(ms / 60000);
     if (m <= 0) return "أقل من دقيقة";
     if (m < 60) return m + " د";
     var h = Math.floor(m / 60), r = m % 60;
@@ -62,7 +63,8 @@
   }
 
   function deviceState(n) {
-    var rec = data && data.d && data.d[String(n)];
+    if (!data || !data.t) return { unknown: true };
+    var rec = data.d && data.d[String(n)];
     if (!rec || !rec.b) return { busy: false };
     if (rec.u && rec.u <= now()) return { busy: false };
     return { busy: true, left: rec.u ? rec.u - now() : 0 };
@@ -108,7 +110,7 @@
 
     if (!has) {
       box.fresh.className = "ankst-fresh warn";
-      box.fresh.textContent = bad ? "مش قادر أجيب الحالة دلوقتي" : "بيتظبط...";
+      box.fresh.textContent = bad ? "مش قادر أجيب الحالة دلوقتي" : (gotOk ? "الحالة مش متاحة دلوقتي" : "بيتظبط...");
     } else {
       var stale = age > STALE_MS;
       box.fresh.className = "ankst-fresh" + (stale ? " warn" : "");
@@ -119,6 +121,11 @@
       for (var n = row.from; n <= row.to; n++) {
         var c = box.grid[row.name][n];
         var s = deviceState(n);
+        if (s.unknown) {
+          c.cell.className = "ankst-cell";
+          c.st.textContent = "—";
+          continue;
+        }
         c.cell.className = "ankst-cell " + (s.busy ? "busy" : "free");
         if (s.busy) {
           c.st.textContent = s.left ? "مشغول · فاضل " + fmtLeft(s.left) : "مشغول";
@@ -145,6 +152,7 @@
         if (!j || typeof j !== "object") throw new Error("bad json");
         data = j;
         bad = false;
+        gotOk = true;
         okAt = Date.now();
         paint();
       })
