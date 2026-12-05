@@ -374,6 +374,16 @@ renderBook();
 render();
 })();
 </script>
-<script src="/status.js?v=3"></script>
+<script>
+/* حالة الأجهزة (فاضي/مشغول) تظهر بس في صفحة الطلب العادية.
+   الصفحة المربوطة بجهاز من كود QR بتخفيها: الزبون قاعد على الجهاز خلاص. */
+(function(){
+  var locked = /(^|[?&])dev=/.test(location.search);
+  if (locked) return;
+  var s = document.createElement("script");
+  s.src = "/status.js?v=3";
+  document.body.appendChild(s);
+})();
+</script>
 </body>
 </html>
