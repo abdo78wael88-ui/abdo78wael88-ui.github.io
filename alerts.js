@@ -340,7 +340,7 @@
       ? "الوردية الحالية فاتحة من " + fmtClock(start) + " · حوالي " + Math.round((now - start) / 3600000) + " ساعة"
       : "مفيش وردية مفتوحة.";
 
-    var h = '<div class="ank-wrap">';
+    var h = '<div class="ank-wrap" style="max-width:560px;margin:0 auto;padding:18px 14px 44px;box-sizing:border-box">';
     h += '<h2 class="ank-h">التنبيهات</h2>';
     h += '<p class="ank-note" id="ank-al-live">' + (devs ? "الأجهزة الشغالة دلوقتي: " + devs : "مفيش أجهزة شغالة دلوقتي.") + "</p>";
 
@@ -405,7 +405,7 @@
     el.id = OVERLAY;
     el.setAttribute("dir", "rtl");
     el.setAttribute("lang", "ar");
-    el.style.cssText = "position:fixed;inset:0;top:0;left:0;right:0;bottom:0;z-index:99996;background:#04070f;overflow-y:auto;-webkit-overflow-scrolling:touch";
+    el.style.cssText = "position:fixed;inset:0;top:0;left:0;right:0;bottom:0;z-index:100002;background:#04070f;overflow-y:auto;-webkit-overflow-scrolling:touch";
     el.innerHTML = panelHTML();
     el.addEventListener("click", onClick);
     document.body.appendChild(el);
