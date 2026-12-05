@@ -7,7 +7,8 @@
   window.__ankLiveStatus = 1;
 
   var SRC = "https://gist.githubusercontent.com/abdo78wael88-ui/0f39193d871fdf3fc94c2a1d0d523307/raw/status.json";
-  var POLL_MS = 5000;
+  var POLL_MS = 2000; // visible tab
+ var HIDDEN_POLL_MS = 30000; // hidden tab
   var STALE_MS = 15 * 60 * 1000;
   var ROWS = [
     { name: "تحت", from: 1, to: 4 },
@@ -137,11 +138,12 @@
   }
 
   function load() {
-    var url = SRC + "?t=" + Date.now();
+    var url = SRC + "?cb=" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
     fetch(url, { cache: "no-store" })
       .then(function (r) {
         if (!r.ok) throw new Error("http " + r.status);
-        var d = r.headers.get("date");
+        window.__ankLastFetch = { url: url, age: r.headers.get("age"), date: r.headers.get("date"), at: Date.now() };
+ var d = r.headers.get("date");
         if (d) {
           var srv = Date.parse(d);
           if (isFinite(srv)) offset = srv - Date.now();
@@ -172,10 +174,12 @@
     host.parentNode.insertBefore(sec, host.nextSibling);
     paint();
     load();
-    setInterval(function () {
-      if (document.hidden) return;
-      load();
-    }, POLL_MS);
+ (function tick() {
+ setTimeout(function () {
+ load();
+ tick();
+ }, document.hidden ? HIDDEN_POLL_MS : POLL_MS);
+ })();
     setInterval(function () {
       if (!document.hidden) paint();
     }, 10000);
