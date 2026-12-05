@@ -624,6 +624,10 @@ react-dom/cjs/react-dom.production.min.js:
 
   function doExport() {
     var b = buildBackup();
+    if (!Object.keys(b.data).length) {
+      msg("مفيش بيانات لسه تتحفظ. أول ما تسجل وردية أو مصروف، اعمل النسخة.", "bad");
+      return;
+    }
     var text = JSON.stringify(b, null, 1);
     var name = "elankbot-backup-" + dayStamp(Date.now()) + ".json";
     var file = null;
@@ -779,14 +783,21 @@ react-dom/cjs/react-dom.production.min.js:
   /* ---------- overlay ---------- */
   var pending = null;
 
-  function msg(text, cls) {
+  var lastMsg = { text: "", cls: "" };
+
+  function paintMsg() {
     var el = document.getElementById("ank-bk-msg");
     if (!el) return;
-    el.textContent = text;
+    el.textContent = lastMsg.text;
     el.className = "ank-note";
-    if (cls === "ok") el.style.color = "#00e676";
-    else if (cls === "bad") el.style.color = "#ff3d71";
+    if (lastMsg.cls === "ok") el.style.color = "#00e676";
+    else if (lastMsg.cls === "bad") el.style.color = "#ff3d71";
     else el.style.color = "";
+  }
+
+  function msg(text, cls) {
+    lastMsg = { text: text || "", cls: cls || "" };
+    paintMsg();
   }
 
   function card(label, value) {
@@ -864,7 +875,7 @@ react-dom/cjs/react-dom.production.min.js:
     h += '<div class="ank-tab">';
     h += '<p class="ank-note" style="margin-top:0">اختار ملف النسخة، هوريك اللي جواه الأول، ومش هيحصل حاجة غير لما توافق.</p>';
     h += '<div class="ank-bar"><button type="button" class="ank-btn off" data-ank-bk="pick">اختار ملف النسخة</button></div>';
-    h += '<input type="file" id="ank-bk-file" accept=".json,application/json" style="display:none">';
+    h += '<input type="file" id="ank-bk-file" accept=".json,application/json" style="position:absolute;left:-9999px;top:0;width:1px;height:1px;opacity:0">';
     h += "</div>";
     h += '<div id="ank-bk-preview">' + previewHTML() + "</div>";
 
@@ -880,6 +891,7 @@ react-dom/cjs/react-dom.production.min.js:
   }
 
   function openBackup() {
+    lastMsg = { text: "", cls: "" };
     var el = document.getElementById("ank-backup");
     if (el && el.parentNode) el.parentNode.removeChild(el);
     el = document.createElement("div");
@@ -906,6 +918,7 @@ react-dom/cjs/react-dom.production.min.js:
     var sc = el.scrollTop;
     el.innerHTML = overlayHTML();
     el.scrollTop = sc;
+    paintMsg();
   }
 
   function refreshSnapsIfOpen() {
