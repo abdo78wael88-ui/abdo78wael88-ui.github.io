@@ -108,13 +108,17 @@ wrap.appendChild(head);
 var s1=el('section','ank-sec');
 s1.appendChild(el('h2','ank-h','أسعار الساعة'));
 var grid=el('div','ank-grid');
-RATES.forEach(function(r){
-  var c=el('div','ank-card');
-  c.appendChild(el('div','ank-floor',r[0]));
-  var l1=el('div','ank-line');l1.appendChild(el('span',null,'فردي'));l1.appendChild(el('b',null,r[1]+' جنيه'));c.appendChild(l1);
-  var l2=el('div','ank-line');l2.appendChild(el('span',null,'زوجي'));l2.appendChild(el('b',null,r[2]+' جنيه'));c.appendChild(l2);
-  grid.appendChild(c);
-});
+function buildRates(){
+  grid.textContent='';
+  RATES.forEach(function(r){
+    var c=el('div','ank-card');
+    c.appendChild(el('div','ank-floor',r[0]));
+    var l1=el('div','ank-line');l1.appendChild(el('span',null,'فردي'));l1.appendChild(el('b',null,r[1]+' جنيه'));c.appendChild(l1);
+    var l2=el('div','ank-line');l2.appendChild(el('span',null,'زوجي'));l2.appendChild(el('b',null,r[2]+' جنيه'));c.appendChild(l2);
+    grid.appendChild(c);
+  });
+}
+buildRates();
 s1.appendChild(grid);
 s1.appendChild(el('p','ank-note','السعر للساعة الواحدة · '+DEVICES.length+' أجهزة'));
 wrap.appendChild(s1);
@@ -123,12 +127,16 @@ wrap.appendChild(s1);
 var s2=el('section','ank-sec');
 s2.appendChild(el('h2','ank-h','البارستا'));
 var pub=el('div','ank-menu ank-pub');
-MENU.forEach(function(d){
-  var r=el('div','ank-drink pub');
-  r.appendChild(el('span',null,d[0]));
-  r.appendChild(el('b',null,d[1]+' ج'));
-  pub.appendChild(r);
-});
+function buildPub(){
+  pub.textContent='';
+  MENU.forEach(function(d){
+    var r=el('div','ank-drink pub');
+    r.appendChild(el('span',null,d[0]));
+    r.appendChild(el('b',null,d[1]+' ج'));
+    pub.appendChild(r);
+  });
+}
+buildPub();
 s2.appendChild(pub);
 wrap.appendChild(s2);
 
@@ -162,20 +170,25 @@ s3.appendChild(devs);
 var menu=el('div','ank-menu');
 menu.style.marginTop='10px';
 var counts={};
-MENU.forEach(function(d){
-  var name=d[0],price=d[1];
-  cart[name]=0;
-  var row=el('div','ank-drink2');
-  row.appendChild(el('span',null,name));
-  row.appendChild(el('b',null,String(price)));
-  var minus=el('button','ank-mini','−');minus.type='button';minus.setAttribute('aria-label','شيل '+name);
-  var em=el('em',null,'0');counts[name]=em;
-  var plus=el('button','ank-mini','+');plus.type='button';plus.setAttribute('aria-label','زوّد '+name);
-  minus.addEventListener('click',function(){cart[name]=Math.max(0,cart[name]-1);render();});
-  plus.addEventListener('click',function(){cart[name]+=1;render();});
-  row.appendChild(minus);row.appendChild(em);row.appendChild(plus);
-  menu.appendChild(row);
-});
+function buildCart(){
+  menu.textContent='';
+  counts={};
+  MENU.forEach(function(d){
+    var name=d[0],price=d[1];
+    if(cart[name]==null)cart[name]=0;
+    var row=el('div','ank-drink2');
+    row.appendChild(el('span',null,name));
+    row.appendChild(el('b',null,String(price)));
+    var minus=el('button','ank-mini','\u2212');minus.type='button';minus.setAttribute('aria-label','\u0634\u064a\u0644 '+name);
+    var em=el('em',null,'0');counts[name]=em;
+    var plus=el('button','ank-mini','+');plus.type='button';plus.setAttribute('aria-label','\u0632\u0648\u0651\u062f '+name);
+    minus.addEventListener('click',function(){cart[name]=Math.max(0,cart[name]-1);render();});
+    plus.addEventListener('click',function(){cart[name]+=1;render();});
+    row.appendChild(minus);row.appendChild(em);row.appendChild(plus);
+    menu.appendChild(row);
+  });
+}
+buildCart();
 s3.appendChild(menu);
 
 var total=el('div','ank-total');
@@ -369,8 +382,75 @@ function renderBook(){
     bBtnWrap.appendChild(b);
   }
 }
-renderBook();
+/* ---------------- الأسعار الحية من لوحة المحل ----------------
+   نفس قناة المحل المفتوحة. بنقرا آخر رسالة حالة فيها منيو، وبنحفظها
+   عشان الصفحة تفتح على الأسعار الصح حتى قبل ما الشبكة تجيب حاجة.
+   لو مفيش رسالة، الأسعار المكتوبة فوق هي اللي بتظهر. */
+var K_MENU='ankbot:ank-menu.v1';
+var MENU_POLL_MS=10*60*1000;
+function money(v){var n=Number(v);return (isFinite(n)&&n>=0&&n<=9999)?Math.round(n*100)/100:null;}
+function saveMenuCache(mn,rt){
+  try{localStorage.setItem(K_MENU,JSON.stringify({mn:mn||null,rt:rt||null,at:Date.now()}));}catch(e){}
+}
+function setMenu(mn,rt){
+  var changed=false;
+  if(Array.isArray(mn)&&mn.length){
+    var next=[],seen={};
+    mn.forEach(function(it){
+      if(!Array.isArray(it))return;
+      if(typeof it[0]!=='string')return;
+      var name=it[0].trim(),p=money(it[1]);
+      if(!name||name.length>40||p==null||seen[name])return;
+      seen[name]=1;next.push([name,p]);
+    });
+    if(next.length&&JSON.stringify(next)!==JSON.stringify(MENU)){
+      MENU.length=0;next.forEach(function(x){MENU.push(x);});changed=true;
+    }
+  }
+  if(rt&&typeof rt==='object'&&!Array.isArray(rt)){
+    ['down','up'].forEach(function(f,i){
+      var a=rt[f];if(!Array.isArray(a)||a.length<2)return;
+      var s=money(a[0]),d2=money(a[1]);
+      if(s==null||d2==null)return;
+      if(RATES[i][1]!==s||RATES[i][2]!==d2){RATES[i][1]=s;RATES[i][2]=d2;changed=true;}
+    });
+  }
+  if(!changed)return false;
+  Object.keys(cart).forEach(function(n){
+    var ok=false;for(var i=0;i<MENU.length;i++)if(MENU[i][0]===n){ok=true;break;}
+    if(!ok)delete cart[n];
+  });
+  buildRates();buildPub();buildCart();
+  return true;
+}
+function pollMenu(){
+  fetch(QUEUE+'/json?poll=1&since=3h',{cache:'no-store'})
+    .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text();})
+    .then(function(txt){
+      var best=null,bestAt=0;
+      String(txt||'').split('\n').forEach(function(line){
+        if(!line)return;
+        var e;try{e=JSON.parse(line);}catch(x){return;}
+        if(!e||e.event!=='message')return;
+        var at=Number(e.time)||0;
+        if(at<bestAt)return;
+        var raw;try{raw=JSON.parse(e.message);}catch(x){return;}
+        if(raw&&raw.v===1&&(Array.isArray(raw.mn)||raw.rt)){best=raw;bestAt=at;}
+      });
+      if(best){if(setMenu(best.mn,best.rt))render();saveMenuCache(best.mn,best.rt);}
+    })
+    .catch(function(){});
+}
+(function(){
+  try{
+    var c=JSON.parse(localStorage.getItem(K_MENU)||'null');
+    if(c&&typeof c==='object')setMenu(c.mn,c.rt);
+  }catch(e){}
+  pollMenu();
+  setInterval(function(){if(!document.hidden)pollMenu();},MENU_POLL_MS);
+})();
 
+renderBook();
 render();
 })();
 </script>
