@@ -1,7 +1,8 @@
 /* EL ANKBOT - تقرير الشهر والمصاريف الثابتة.
    تقرير الشهر بيجمع سجل المبيعات ومصروفات الدرج اللي البرنامج حافظهم في أي شهر تختاره،
    وبيخصم منهم المصاريف الثابتة (إيجار، ميه، كهربا، وأي حاجة تانية) عشان يطلع صافي الربح.
-   المصاريف الثابتة بتتكتب مرة واحدة وبتتطبق على كل شهر لحد ما تتغيّر.
+   المصاريف الثابتة بتتكتب لكل شهر لوحده (إيجار، ميه، كهربا، وأي حاجة تانية)،
+   وبتتخصم من الشهر بتاعها بس. لو غيّرت أرقام شهر، الشهور التانية مش بتتأثر.
    بيقرا الأرقام زي ما هي من غير ما يغيّر أي بيانات. */
 (function () {
   "use strict";
@@ -11,7 +12,7 @@
   var PFX = "ankbot:";
   var K_LOG = "ank-log.v2";
   var K_EXP = "ank-exp.v1";
-  var K_MON = "ank-monthly.v1";
+  var K_MON = "ank-monthly.v1"; /* الشكل: { v: 2, months: { "YYYY-MM": [مصاريف الشهر] } } */
 
   var MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
   var DAYS = ["الأحد", "الاتنين", "التلاتا", "الأربعا", "الخميس", "الجمعة", "السبت"];
@@ -83,9 +84,6 @@
   function seedItems() {
     return SEED.map(function (s) { return { id: s.id, name: s.name, amt: "" }; });
   }
-  function saveMonthly(items) {
-    try { localStorage.setItem(PFX + K_MON, JSON.stringify(items)); } catch (e) {}
-  }
   function cleanItem(it) {
     return {
       id: it && it.id ? String(it.id) : newId(),
@@ -93,27 +91,67 @@
       amt: it && it.amt != null ? String(it.amt) : ""
     };
   }
-  /* أول مرة: بنحط إيجار وميه وكهربا فاضيين. لو هو مسحهم، مش بنرجّعهم. */
-  function monthlyItems() {
+  function cleanList(arr) {
+    if (!Array.isArray(arr)) return [];
+    return arr.filter(function (it) { return it && typeof it === "object"; }).map(cleanItem);
+  }
+  function saveStore(st) {
+    try { localStorage.setItem(PFX + K_MON, JSON.stringify(st)); } catch (e) {}
+  }
+  function monthKeysAll() {
+    var seen = {}, keys = [];
+    function add(k) { if (k && !seen[k]) { seen[k] = 1; keys.push(k); } }
+    salesLog().forEach(function (e) { add(mkeyOf(e.at)); });
+    expenseLog().forEach(function (e) { add(mkeyOf(e.at)); });
+    add(mkeyOf(Date.now()));
+    keys.sort();
+    return keys;
+  }
+  /* بقرا مصاريف الشهور. لو لقيت الشكل القديم (لستة واحدة بتتطبق على كل شهر)
+     بننسخها على كل شهر موجود مرة واحدة، عشان أرقام الشهور القديمة تفضل زي ما كانت. */
+  function store() {
     var raw = null;
     try { raw = localStorage.getItem(PFX + K_MON); } catch (e) {}
-    if (raw == null) {
-      var s = seedItems();
-      saveMonthly(s);
-      return s;
-    }
     var v = null;
-    try { v = JSON.parse(raw); } catch (e) { return []; }
-    if (!Array.isArray(v)) return [];
-    return v.filter(function (it) { return it && typeof it === "object"; }).map(cleanItem);
+    if (raw != null) { try { v = JSON.parse(raw); } catch (e) { v = null; } }
+    if (Array.isArray(v)) {
+      var legacy = cleanList(v);
+      var st = { v: 2, months: {} };
+      monthKeysAll().forEach(function (k) { st.months[k] = legacy.map(cleanItem); });
+      saveStore(st);
+      return st;
+    }
+    if (v && typeof v === "object" && v.months && typeof v.months === "object") {
+      var out = { v: 2, months: {} };
+      Object.keys(v.months).forEach(function (k) { out.months[k] = cleanList(v.months[k]); });
+      return out;
+    }
+    return { v: 2, months: {} };
+  }
+  /* أول مرة لشهر جديد: إيجار وميه وكهربا فاضيين. لو هو مسحهم، مش بنرجّعهم. */
+  function monthlyItems(key) {
+    var k = String(key || mkeyOf(Date.now()));
+    var st = store();
+    if (Object.prototype.hasOwnProperty.call(st.months, k)) return st.months[k];
+    return seedItems();
+  }
+  /* هل الشهر ده اتكتبت له مصاريف فعلًا؟ (مش بس أسماء فاضية) */
+  function monthTyped(key) {
+    return Object.prototype.hasOwnProperty.call(store().months, String(key || mkeyOf(Date.now())));
+  }
+  function saveMonthly(key, items) {
+    var k = String(key || mkeyOf(Date.now()));
+    var st = store();
+    st.months[k] = cleanList(items);
+    saveStore(st);
   }
   function monthlyTotal(items) {
     var t = 0;
-    (items || monthlyItems()).forEach(function (it) { t += amtNum(it.amt); });
+    (items || []).forEach(function (it) { t += amtNum(it.amt); });
     return t;
   }
   function monthlyNamed(items) {
-    return (items || monthlyItems()).filter(function (it) {
+    return (items || []).filter(function (it) {
       return String(it.name || "").trim() !== "" || amtNum(it.amt) !== 0;
     });
   }
@@ -199,9 +237,10 @@
       day.expenses += amt;
     });
 
-    /* المصاريف الثابتة شهرية: نفس الرقم في كل شهر */
-    var items = monthlyItems();
+    /* المصاريف الثابتة بتتكتب لكل شهر لوحده */
+    var items = monthlyItems(key);
     st.fixedItems = monthlyNamed(items);
+    st.fixedTyped = monthTyped(key);
     st.fixed = monthlyTotal(items);
     st.expenses = st.drawer;
     st.totalExp = st.drawer + st.fixed;
@@ -264,19 +303,32 @@
     return h;
   }
 
+  function prevFixedHint(key) {
+    var pk = shiftMonth(key, -1);
+    var items = monthlyNamed(monthlyItems(pk));
+    if (!items.length) return "";
+    var parts = items.map(function (it) { return (it.name || "بدون اسم") + " " + money(amtNum(it.amt)); });
+    return '<p class="ank-note">أرقام ' + esc(mlabel(pk)) + ": " + esc(parts.join(" · ")) + "</p>";
+  }
   function fixedBlock(m) {
-    var h = '<h3 class="ank-h3">المصاريف الثابتة</h3><div class="ank-tab">';
-    if (!m.fixedItems.length) {
-      h += '<div class="ank-tl"><span>مفيش مصاريف ثابتة متسجلة</span><b>0 ج</b></div>';
+    var h = '<h3 class="ank-h3">المصاريف الثابتة · ' + esc(mlabel(m.key)) + '</h3>';
+    if (!m.fixedTyped) {
+      h += '<div class="ank-warn">لسه مكتبتش مصاريف ' + esc(mlabel(m.key)) + '. اكتب الإيجار والميه والكهربا، وصافي الربح هيتحسب بعدهم.</div>';
     } else {
-      m.fixedItems.forEach(function (it) {
-        h += line(it.name || "بدون اسم", money(amtNum(it.amt)));
-      });
-      h += line("إجمالي المصاريف الثابتة في الشهر", money(m.fixed), "ank-ok");
+      h += '<div class="ank-tab">';
+      if (!m.fixedItems.length) {
+        h += '<div class="ank-tl"><span>مفيش مصاريف ثابتة متسجلة</span><b>0 ج</b></div>';
+      } else {
+        m.fixedItems.forEach(function (it) {
+          h += line(it.name || "بدون اسم", money(amtNum(it.amt)));
+        });
+        h += line("إجمالي المصاريف الثابتة في الشهر", money(m.fixed), "ank-ok");
+      }
+      h += "</div>";
     }
-    h += "</div>";
-    h += '<div class="ank-bar"><button type="button" class="ank-btn" data-ank-mon="fixed">تعديل المصاريف الثابتة</button></div>';
-    h += '<p class="ank-note">المصاريف دي شهرية وبتتخصم من كل شهر لوحدها، مش بتتوزع على الأيام.</p>';
+    h += '<div class="ank-bar"><button type="button" class="ank-btn" data-ank-mon="fixed">اكتب مصاريف ' + esc(mlabel(m.key)) + '</button></div>';
+    h += prevFixedHint(m.key);
+    h += '<p class="ank-note">المصاريف دي بتتكتب لكل شهر لوحده، وبتتخصم من الشهر بتاعها بس. لو غيّرت أرقام شهر، الشهور التانية مش بتتأثر.</p>';
     return h;
   }
 
@@ -320,6 +372,9 @@
     h += stat("عدد الأيام", String(m.count));
     h += stat("متوسط اليوم", money(Math.round(m.avg)));
     h += "</div>";
+    if (!m.fixedTyped) {
+      h += '<p class="ank-note">مصاريف الشهر الثابتة لسه مش مكتوبة، فصافي الربح فوق مش ناقص منه إيجار ولا ميه ولا كهربا.</p>';
+    }
 
     if (m.count) {
       h += '<h3 class="ank-h3">أحسن وأضعف</h3><div class="ank-cards">';
@@ -380,13 +435,13 @@
     document.head.appendChild(st);
   }
 
-  var fxState = { items: null };
+  var fxState = { key: null, items: null };
   function fxItems() {
-    if (!fxState.items) fxState.items = monthlyItems();
+    if (!fxState.items) fxState.items = monthlyItems(fxState.key);
     return fxState.items;
   }
   function fxSave(silent) {
-    saveMonthly(fxState.items);
+    saveMonthly(fxState.key, fxState.items);
     var t = document.getElementById("ank-fxtotal");
     if (t) t.textContent = money(monthlyTotal(fxState.items));
     if (!silent) {
@@ -422,11 +477,12 @@
     if (t) t.textContent = money(monthlyTotal(fxItems()));
   }
 
-  function openMonthly() {
+  function openMonthly(key) {
     injectCss();
     var old = document.getElementById("ank-monthly");
     if (old && old.parentNode) old.parentNode.removeChild(old);
-    fxState.items = monthlyItems();
+    fxState.key = String(key || (state && state.key) || mkeyOf(Date.now()));
+    fxState.items = monthlyItems(fxState.key);
     var el = document.createElement("div");
     el.id = "ank-monthly";
     el.setAttribute("dir", "rtl");
@@ -435,16 +491,17 @@
       '<div class="ank-wrap">' +
         '<div class="ank-bar"><button type="button" class="ank-btn off" data-ankm="close">رجوع</button></div>' +
         '<div class="ank-head" style="padding:0 0 4px"><div class="ank-logo">EL ANKBOT</div>' +
-          '<div class="ank-sub">المصاريف الثابتة</div></div>' +
-        '<p class="ank-note">إيجار المحل، الميه، الكهربا، وأي حاجة بتدفعها كل شهر. الأرقام دي بتتخصم من كل شهر لوحدها لحد ما تغيّرها. سيب المبلغ فاضي لو مش عايزه يتحسب.</p>' +
+          '<div class="ank-sub">مصاريف ' + esc(mlabel(fxState.key)) + '</div></div>' +
+        '<p class="ank-note">إيجار المحل، الميه، الكهربا، وأي حاجة بتدفعها في ' + esc(mlabel(fxState.key)) + '. الأرقام دي بتتحسب على الشهر ده بس، ومش بتغيّر أي شهر تاني. سيب المبلغ فاضي لو مش عايزه يتحسب.</p>' +
         '<div id="ank-fxlist">' + fxListHTML() + "</div>" +
-        '<div class="ank-bar"><button type="button" class="ank-btn" data-ankm="add">أضف مصروف</button></div>' +
+        '<div class="ank-bar"><button type="button" class="ank-btn" data-ankm="add">أضف مصروف</button>' +
+          '<button type="button" class="ank-btn off" data-ankm="copy">زي الشهر اللي فات</button></div>' +
         '<div class="ank-tab ank-fxtotal" style="margin-top:10px">' +
-          '<div class="ank-tl"><span>إجمالي المصاريف الثابتة في الشهر</span><b id="ank-fxtotal">' +
+          '<div class="ank-tl"><span>إجمالي مصاريف ' + esc(mlabel(fxState.key)) + '</span><b id="ank-fxtotal">' +
             esc(money(monthlyTotal(fxState.items))) + "</b></div>" +
         "</div>" +
         '<div class="ank-saved" id="ank-fxsaved"></div>' +
-        '<p class="ank-note">التغيير بيتحفظ على طول. صافي الربح في تقرير الشهر = المبيعات − مصروفات الدرج − المصاريف الثابتة.</p>' +
+        '<p class="ank-note">التغيير بيتحفظ على طول في الشهر ده. صافي ربح الشهر = المبيعات − مصروفات الدرج − مصاريف الشهر الثابتة.</p>' +
       "</div>";
 
     el.addEventListener("click", onFxClick);
@@ -473,6 +530,20 @@
       ev.preventDefault();
       var act = btn.getAttribute("data-ankm");
       if (act === "close") { closeMonthly(); return; }
+      if (act === "copy") {
+        var pk = shiftMonth(fxState.key, -1);
+        var prev = monthlyNamed(monthlyItems(pk));
+        if (!prev.length) return;
+        var names = fxState.items.map(function (it) { return String(it.name || "").trim(); });
+        prev.forEach(function (p) {
+          var i = names.indexOf(String(p.name || "").trim());
+          if (i >= 0) fxState.items[i].amt = String(p.amt);
+          else fxState.items.push({ id: newId(), name: p.name, amt: String(p.amt) });
+        });
+        fxSave();
+        fxFillList();
+        return;
+      }
       if (act === "add") {
         fxState.items.push({ id: newId(), name: "", amt: "" });
         fxSave();
@@ -661,7 +732,14 @@
       open: openMonthly,
       close: closeMonthly,
       save: saveMonthly,
-      reset: function () { try { localStorage.removeItem(PFX + K_MON); } catch (e) {} fxState.items = null; }
+      store: store,
+      reset: function (key) {
+        var st = store();
+        if (key) delete st.months[String(key)];
+        else st.months = {};
+        saveStore(st);
+        fxState.items = null;
+      }
     }
   };
 })();
