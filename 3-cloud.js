@@ -323,17 +323,12 @@
     var h = "";
     if (!c || !c.token) {
       h += '<p class="ank-note" style="margin-top:0">لو شغّلتها، الصفحة بترفع نسخة من شغل المحل على النت لوحدها بعد كل بيع، وتقدر ترجّعها من أي جهاز تاني لو الكمبيوتر باظ.</p>';
-      if (state.kind === "paste") {
-        h += '<p class="ank-note">الصق الكود اللي جالك على واتساب:</p>';
-        h += '<input id="ank-cloud-token" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" ' +
-          'style="width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1420;color:#e6f0ff;font-size:13px" placeholder="github_pat_...">';
-        h += '<div class="ank-bar" style="margin-top:10px">' +
-          '<button type="button" class="ank-btn" data-ank-cloud="save-token">حفظ وشغّل</button>' +
-          '<button type="button" class="ank-btn off" data-ank-cloud="cancel-paste">إلغاء</button></div>';
-      } else {
-        h += '<div class="ank-bar"><button type="button" class="ank-btn" data-ank-cloud="paste">شغّل النسخ على النت</button></div>';
-        if (state.kind === "err") h += '<p class="ank-note" style="color:#ff3d71">' + esc(state.text) + "</p>";
-      }
+      h += '<p class="ank-note">الصق الكود اللي جالك على واتساب:</p>';
+      h += '<input id="ank-cloud-token" type="text" inputmode="text" autocomplete="off" spellcheck="false" dir="ltr" ' +
+        'style="width:100%;box-sizing:border-box;padding:10px;border-radius:10px;border:1.5px solid #1e3a5f;background:#0a1420;color:#e6f0ff;font-size:13px" placeholder="github_pat_...">';
+      h += '<div class="ank-bar" style="margin-top:10px">' +
+        '<button type="button" class="ank-btn" data-ank-cloud="save-token">شغّل النسخ على النت</button></div>';
+      if (state.kind === "err") h += '<p class="ank-note" style="color:#ff3d71">' + esc(state.text) + "</p>";
       return h;
     }
 
@@ -390,8 +385,20 @@
   }
 
   /* ---------- actions ---------- */
+  function cleanToken(raw) {
+    var s = String(raw || "").trim();
+    var i = s.indexOf("ank-cloud=");
+    if (i >= 0) {
+      s = s.slice(i + "ank-cloud=".length).split("&")[0].split("#")[0];
+      try { s = decodeURIComponent(s); } catch (e) {}
+    }
+    var m = s.match(/github_pat_[A-Za-z0-9_]+/);
+    if (m) s = m[0];
+    return s.trim();
+  }
+
   function enableToken(token) {
-    token = String(token || "").trim();
+    token = cleanToken(token);
     if (!token) return false;
     var c = readCfg() || {};
     c.token = token;
