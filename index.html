@@ -394,9 +394,14 @@ react-dom/cjs/react-dom.production.min.js:
         '<span><strong>' + esc(stamp(s.at)) + '</strong>' +
         '<br><small style="color:#8fa6c0">' + esc(s.label || "نسخة تلقائية") +
         " · " + num(s.log) + " سطر · " + num(s.expenses) + " مصروف</small></span>" +
+        '<span style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end">' +
         '<button type="button" class="ank-btn off" data-ank-bk="snap" data-idx="' + i + '">رجّع</button>' +
+        '<button type="button" class="ank-btn off" data-ank-bk="snap-del" data-idx="' + i + '" aria-label="امسح النسخة دي" style="background:#3a1220;border:1.5px solid #ff3d71;color:#ffd0dd">امسح</button>' +
+        "</span>" +
         "</div>";
     }
+    h += '<div class="ank-bar" style="margin-top:10px">' +
+      '<button type="button" class="ank-btn off" data-ank-bk="snap-del-all" style="background:#3a1220;border:1.5px solid #ff3d71;color:#ffd0dd">امسح كل النسخ</button></div>';
     return h;
   }
 
@@ -545,6 +550,37 @@ react-dom/cjs/react-dom.production.min.js:
       } else {
         msg("النسخة دي مفيهاش بيانات.", "bad");
       }
+      return;
+    }
+    if (act === "snap-del") {
+      ev.preventDefault();
+      var di = Number(t.getAttribute("data-idx"));
+      var list = readSnaps();
+      var victim = list[di];
+      if (!victim) return;
+      if (t.getAttribute("data-armed") !== "1") {
+        t.setAttribute("data-armed", "1");
+        t.textContent = "متأكد؟";
+        return;
+      }
+      list.splice(di, 1);
+      if (writeSnaps(list)) msg("النسخة اللي من " + stamp(victim.at) + " اتمسحت.", "ok");
+      else msg("مش قادر أمسح النسخة دي. جرّب تاني.", "bad");
+      rerender();
+      return;
+    }
+    if (act === "snap-del-all") {
+      ev.preventDefault();
+      var allSnaps = readSnaps();
+      if (!allSnaps.length) return;
+      if (t.getAttribute("data-armed") !== "1") {
+        t.setAttribute("data-armed", "1");
+        t.textContent = "متأكد؟ كلهم هيمسحوا";
+        return;
+      }
+      if (writeSnaps([])) msg("كل النسخ التلقائية اتمسحت. اللي في اللوحة دلوقتي زي ما هو.", "ok");
+      else msg("مش قادر أمسح النسخ. جرّب تاني.", "bad");
+      rerender();
       return;
     }
   }
@@ -928,7 +964,7 @@ react-dom/cjs/react-dom.production.min.js:
 <script src="/order-sync.js"></script>
   <script src="/month.js?v=2"></script>
   <link rel="stylesheet" href="/6-month.css?v=1">
-<script src="/alerts.js?v=2"></script>
+<script src="/alerts.js?v=3"></script>
 <!-- PWA: تثبيت اللوحة كبرنامج من كروم -->
 <script>
 (function () {

@@ -14,7 +14,7 @@
 
   var TICK = 1000;
 
-  var DEF = { warnMin: 5, sound: true, wake: true };
+  var DEF = { warnMin: 1, sound: true, wake: true };
 
   /* ---------------- تخزين ---------------- */
   function readJSON(k, d) {
@@ -31,7 +31,16 @@
   function cfg() {
     var c = readJSON(K_CFG, {}), o = {}, k;
     for (k in DEF) o[k] = (c && c[k] != null) ? c[k] : DEF[k];
+    var m = Number(o.warnMin);
+    if (!(m === 0 || m === 0.5 || m === 1)) o.warnMin = DEF.warnMin;
     return o;
+  }
+  /* القيم القديمة (3/5/10 دقايق) بقت 30 ثانية أو دقيقة */
+  function migrateCfg() {
+    var c = readJSON(K_CFG, {});
+    if (!c || typeof c !== "object" || c.warnMin == null) return;
+    var m = Number(c.warnMin);
+    if (!(m === 0 || m === 0.5 || m === 1)) setCfg({ warnMin: DEF.warnMin });
   }
   function setCfg(patch) {
     var c = cfg(), k;
@@ -47,8 +56,52 @@
   function setSt(s) { writeJSON(K_ST, s); }
 
   /* ---------------- الصوت ---------------- */
-  var ac = null;
+  var ac = null, beepEl = null, beepURL = null;
+
+  /* على الآيباد الصوت بيروح مع زرار السايلنت، إلا لو الصفحة عرّفت نفسها كصوت تشغيل */
+  function playbackSession() {
+    try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}
+  }
+
+  /* نغمة قصيرة كملف صوت، بتتستخدم لو المتصفح رافض يشغّل الصوت من غير لمسة */
+  function makeBeepURL() {
+    try {
+      var sr = 22050, dur = 0.4, n = Math.round(sr * dur), i, t, s, j, bin = "";
+      var buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+      function w(o, str) { for (var q = 0; q < str.length; q++) v.setUint8(o + q, str.charCodeAt(q)); }
+      w(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); w(8, "WAVEfmt ");
+      v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+      w(36, "data"); v.setUint32(40, n * 2, true);
+      for (i = 0; i < n; i++) {
+        t = i / sr;
+        s = ((t * 980) % 1 < 0.5 ? 1 : -1) * 0.45 * Math.min(1, (n - i) / (sr * 0.05));
+        v.setInt16(44 + i * 2, Math.round(s * 32767), true);
+      }
+      var bytes = new Uint8Array(buf);
+      for (j = 0; j < bytes.length; j++) bin += String.fromCharCode(bytes[j]);
+      return "data:audio/wav;base64," + btoa(bin);
+    } catch (e) { return null; }
+  }
+  function primeBeep() {
+    if (beepEl) return;
+    beepURL = beepURL || makeBeepURL();
+    if (!beepURL) return;
+    try {
+      beepEl = new Audio(beepURL);
+      beepEl.preload = "auto";
+      beepEl.volume = 0.9;
+    } catch (e) { beepEl = null; }
+  }
+  function beepFallback() {
+    primeBeep();
+    if (!beepEl) return;
+    try { beepEl.currentTime = 0; var pr = beepEl.play(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {}
+  }
+
   function unlock() {
+    playbackSession();
+    primeBeep();
     try {
       var C = window.AudioContext || window.webkitAudioContext;
       if (!C) return;
@@ -65,20 +118,33 @@
       var o = ac.createOscillator(), g = ac.createGain();
       o.type = "square";
       o.frequency.value = freq;
-      g.gain.value = gain == null ? 0.22 : gain;
+      g.gain.value = gain == null ? 0.3 : gain;
       o.connect(g); g.connect(ac.destination);
       var t0 = ac.currentTime + (at || 0);
       o.start(t0); o.stop(t0 + dur);
     } catch (e) {}
   }
+  function audioReady() {
+    if (!ac) return false;
+    if (ac.state === "suspended") { try { ac.resume(); } catch (e) {} }
+    return ac.state === "running";
+  }
   function alarm(kind) {
     if (!cfg().sound) return;
+    playbackSession();
     unlock();
+    var ready = audioReady();
+    if (!ready) beepFallback();
     if (kind === "warn") {
+      /* التنبيه بيتكرر ٣ مرات عشان يسمعه وهو بعيد عن التابلت */
       [0, 0.35, 0.7, 1.4, 1.75, 2.1].forEach(function (t) { tone(980, 0.2, t); });
+      [2.8, 3.15, 3.5, 4.2, 4.55, 4.9].forEach(function (t) { tone(980, 0.2, t); });
+      [5.6, 5.95, 6.3, 7.0, 7.35, 7.7].forEach(function (t) { tone(980, 0.2, t); });
+      if (!ready) { setTimeout(beepFallback, 800); setTimeout(beepFallback, 1600); }
       try { if (navigator.vibrate) navigator.vibrate([200, 120, 200, 120, 200]); } catch (e) {}
     } else {
-      [0, 0.5, 1.6, 2.1].forEach(function (t) { tone(620, 0.35, t, 0.25); });
+      [0, 0.5, 1.6, 2.1].forEach(function (t) { tone(620, 0.35, t, 0.3); });
+      if (!ready) setTimeout(beepFallback, 800);
       try { if (navigator.vibrate) navigator.vibrate([500, 200, 500]); } catch (e) {}
     }
   }
@@ -165,8 +231,12 @@
   }
 
   function fmtLeft(ms) {
+    if (ms < 60000) {
+      var sec = Math.max(0, Math.round(ms / 1000));
+      return sec <= 1 ? "ثانية" : sec + " ثانية";
+    }
     var m = Math.round(ms / 60000);
-    if (m <= 0) return "أقل من دقيقة";
+    if (m <= 0) return "دقيقة";
     if (m < 60) return m + " د";
     var h = Math.floor(m / 60), r = m % 60;
     return h + " س" + (r ? " " + r + " د" : "");
@@ -278,36 +348,37 @@
     }).join(" · ");
     var h = '<div class="ank-wrap" style="max-width:560px;margin:0 auto;padding:18px 14px 44px;box-sizing:border-box">';
     h += '<h2 class="ank-h">التنبيهات</h2>';
-    h += '<p class="ank-note" id="ank-al-live">' + (devs ? "الأجهزة الشغالة دلوقتي: " + devs : "مفيش أجهزة شغالة دلوقتي.") + "</p>";
+    h += '<p class="ank-note" style="margin-top:0">تنبيه قبل ما وقت الجهاز يخلص، والشاشة تفضل مولعة.</p>';
+    h += '<p class="ank-note" id="ank-al-live">' + (devs ? "شغال دلوقتي: " + devs : "مفيش أجهزة شغالة دلوقتي.") + "</p>";
 
     h += '<section class="ank-sec">';
-    h += '<h2 class="ank-h">وقت الجهاز</h2>';
-    h += '<p class="ank-note">لما الوقت يخلص، البرنامج بيرن ويفضل مكتوب "خلص الوقت" لحد ما تدوس "تمام، شفت". وهنا كمان تنبيه قبلها بدقايق، والشاشة تفضل مولعة طول ما في جهاز شغال عشان التنبيه يلحق يرن.</p>';
-    h += '<div class="ank-lab">فكّرني قبل ما الوقت يخلص بـ</div>';
+    h += '<h3 class="ank-h3">فكّرني قبل ما الوقت يخلص</h3>';
     h += '<div class="ank-chips">';
     h += chip("مقفول", Number(c.warnMin) === 0, "warn", "0");
-    h += chip("3 دقايق", Number(c.warnMin) === 3, "warn", "3");
-    h += chip("5 دقايق", Number(c.warnMin) === 5, "warn", "5");
-    h += chip("10 دقايق", Number(c.warnMin) === 10, "warn", "10");
+    h += chip("30 ثانية", Number(c.warnMin) === 0.5, "warn", "0.5");
+    h += chip("دقيقة", Number(c.warnMin) === 1, "warn", "1");
     h += "</div>";
-    h += '<div class="ank-lab">الشاشة تفضل مولعة</div>';
+
+    h += '<h3 class="ank-h3">الشاشة تفضل مولعة</h3>';
     h += '<div class="ank-chips">';
     h += chip("شغال", !!c.wake, "wake", "1");
     h += chip("مقفول", !c.wake, "wake", "0");
     h += "</div>";
-    h += '<div class="ank-bar" style="margin-top:12px">';
+    h += '<p class="ank-note">عشان التنبيه يلحق يرن والشاشة مقفولة.</p>';
+
+    h += '<div class="ank-bar" style="margin-top:14px">';
     h += '<button type="button" class="ank-btn off" data-a="test">جرّب الصوت</button>';
     h += "</div>";
+    h += '<p class="ank-note" id="ank-al-snd"></p>';
     h += "</section>";
 
     h += '<section class="ank-sec">';
-    h += '<h2 class="ank-h">كود QR لكل جهاز</h2>';
-    h += '<p class="ank-note">كل جهاز له كود مطبوع. الزبون يمسحه بكاميرا الموبايل، تفتح صفحة الطلب على رقم الجهاز ده على طول، والطلب يوصلك هنا.</p>';
-    h += '<a class="ank-btn" href="/qr.html" target="_blank" rel="noopener">افتح صفحة الأكواد للطباعة</a>';
+    h += '<h3 class="ank-h3">أكواد QR</h3>';
+    h += '<a class="ank-btn" href="/qr.html" target="_blank" rel="noopener">اطبع الأكواد</a>';
     h += "</section>";
 
     h += '<div class="ank-bar" style="margin-top:24px"><button type="button" class="ank-btn off" data-a="close">رجوع</button></div>';
-    h += '<p class="ank-note">التنبيهات دي بتشتغل والصفحة مفتوحة على الموبايل.</p>';
+    h += '<p class="ank-note">لازم الصفحة تفضل مفتوحة عشان التنبيه يرن.</p>';
     h += "</div>";
     return h;
   }
@@ -382,6 +453,8 @@
       setCfg({ sound: true });
       unlock();
       alarm("warn");
+      var sn = document.getElementById("ank-al-snd");
+      if (sn) sn.textContent = "لو مسمعتش حاجة: ارفع صوت الجهاز، وشيل السايلنت.";
       return;
     }
   }
@@ -421,6 +494,7 @@
 
   /* ---------------- التشغيل ---------------- */
   function boot() {
+    try { migrateCfg(); } catch (e) {}
     try {
       var obs = new MutationObserver(schedule);
       obs.observe(document.body, { childList: true, subtree: true });
