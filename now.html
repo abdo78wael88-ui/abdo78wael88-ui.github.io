@@ -63,11 +63,14 @@ body{background:#04070f;color:#e8f4ff;font-family:system-ui,-apple-system,Segoe 
   <section class="sec">
     <h2 class="h">المنيو</h2>
     <div class="floor">أسعار الساعة</div>
+    <div id="rates">
     <div class="row"><span>تحت · فردي</span><b>20 جنيه</b></div>
     <div class="row"><span>تحت · زوجي</span><b>30 جنيه</b></div>
     <div class="row"><span>فوق · فردي</span><b>40 جنيه</b></div>
     <div class="row"><span>فوق · زوجي</span><b>50 جنيه</b></div>
+    </div>
     <div class="floor">البارستا</div>
+    <div id="drinks">
     <div class="row"><span>قهوه</span><b>15 ج</b></div>
     <div class="row"><span>شاي</span><b>15 ج</b></div>
     <div class="row"><span>نسكافيه</span><b>20 ج</b></div>
@@ -75,6 +78,7 @@ body{background:#04070f;color:#e8f4ff;font-family:system-ui,-apple-system,Segoe 
     <div class="row"><span>فروله</span><b>40 ج</b></div>
     <div class="row"><span>جوافه</span><b>40 ج</b></div>
     <div class="row"><span>هوت شوكليت</span><b>35 ج</b></div>
+    </div>
   </section>
 
   <p class="note">الأجهزة الفاضية بتتحدث لوحدها من صفحة المحل.</p>
@@ -255,6 +259,7 @@ body{background:#04070f;color:#e8f4ff;font-family:system-ui,-apple-system,Segoe 
       var e;
       try { e = JSON.parse(ev.data); } catch (x) { return; }
       if (!e || e.event !== "message") return;
+      takeMenu(e);
       accept(e);
     };
     src.onerror = function () {
@@ -272,6 +277,85 @@ body{background:#04070f;color:#e8f4ff;font-family:system-ui,-apple-system,Segoe 
     tries++;
     retryTimer = setTimeout(function () { retryTimer = 0; connect(); }, d);
   }
+
+  /* ---------------- المنيو من لوحة المحل ----------------
+     نفس رسالة الحالة بقت شايلة المنيو وأسعار الساعة، فالصفحة بتعرض
+     نفس أسعار اللوحة. آخر منيو بنحفظه، ولو مفيش حاجة بتظهر الأسعار
+     المكتوبة في الصفحة. */
+  var K_MENU = "ankbot:ank-menu.v1";
+  var ratesEl = document.getElementById("rates");
+  var drinksEl = document.getElementById("drinks");
+  var lastMenuRaw = "";
+
+  function money(v) {
+    var x = Number(v);
+    return (isFinite(x) && x >= 0 && x <= 9999) ? Math.round(x * 100) / 100 : null;
+  }
+  function menuRow(label, val) {
+    var r = document.createElement("div");
+    r.className = "row";
+    var s = document.createElement("span");
+    s.textContent = label;
+    var b = document.createElement("b");
+    b.textContent = val;
+    r.appendChild(s);
+    r.appendChild(b);
+    return r;
+  }
+  function paintMenu(mn, rt) {
+    if (rt && typeof rt === "object" && !Array.isArray(rt) && ratesEl) {
+      var floors = [["\u062a\u062d\u062a", "down"], ["\u0641\u0648\u0642", "up"]];
+      var rows = [], ok = true;
+      floors.forEach(function (f) {
+        var a = rt[f[1]];
+        if (!Array.isArray(a) || a.length < 2) { ok = false; return; }
+        var one = money(a[0]), two = money(a[1]);
+        if (one == null || two == null) { ok = false; return; }
+        rows.push([f[0] + " \u00b7 \u0641\u0631\u062f\u064a", one + " \u062c\u0646\u064a\u0647"]);
+        rows.push([f[0] + " \u00b7 \u0632\u0648\u062c\u064a", two + " \u062c\u0646\u064a\u0647"]);
+      });
+      if (ok && rows.length === 4) {
+        ratesEl.textContent = "";
+        rows.forEach(function (x) { ratesEl.appendChild(menuRow(x[0], x[1])); });
+      }
+    }
+    if (Array.isArray(mn) && mn.length && drinksEl) {
+      var list = [], seen = {};
+      mn.forEach(function (it) {
+        if (!Array.isArray(it)) return;
+        if (typeof it[0] !== "string") return;
+        var name = it[0].trim(), p = money(it[1]);
+        if (!name || name.length > 40 || p == null || seen[name]) return;
+        seen[name] = 1;
+        list.push([name, p + " \u062c"]);
+      });
+      if (list.length) {
+        drinksEl.textContent = "";
+        list.forEach(function (x) { drinksEl.appendChild(menuRow(x[0], x[1])); });
+      }
+    }
+  }
+  function takeMenu(e) {
+    if (!e || e.event !== "message" || typeof e.message !== "string") return;
+    var raw;
+    try { raw = JSON.parse(e.message); } catch (x) { return; }
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return;
+    if (raw.v !== 1) return;
+    if (!Array.isArray(raw.mn) && !raw.rt) return;
+    var key;
+    try { key = JSON.stringify([raw.mn || null, raw.rt || null]); } catch (x) { return; }
+    if (key === lastMenuRaw) return;
+    lastMenuRaw = key;
+    paintMenu(raw.mn, raw.rt);
+    try { localStorage.setItem(K_MENU, JSON.stringify({ mn: raw.mn || null, rt: raw.rt || null, at: Date.now() })); } catch (x) {}
+  }
+  try {
+    var cachedMenu = JSON.parse(localStorage.getItem(K_MENU) || "null");
+    if (cachedMenu && typeof cachedMenu === "object") {
+      paintMenu(cachedMenu.mn, cachedMenu.rt);
+      try { lastMenuRaw = JSON.stringify([cachedMenu.mn || null, cachedMenu.rt || null]); } catch (x) {}
+    }
+  } catch (e) {}
 
   mark = readMark();
   paint();
