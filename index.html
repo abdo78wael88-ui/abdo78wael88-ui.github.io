@@ -575,7 +575,8 @@ react-dom/cjs/react-dom.production.min.js:
       if (!allSnaps.length) return;
       if (t.getAttribute("data-armed") !== "1") {
         t.setAttribute("data-armed", "1");
-        t.textContent = "متأكد؟ كلهم هيمسحوا";
+        t.textContent = "متأكد؟ هيمسح " + allSnaps.length + " نسخة";
+        msg("هيمسح " + allSnaps.length + " نسخة. المبيعات ومصروفات الدرج والمصاريف الثابتة مش هتتأثر.", "");
         return;
       }
       if (writeSnaps([])) msg("كل النسخ التلقائية اتمسحت. اللي في اللوحة دلوقتي زي ما هو.", "ok");
