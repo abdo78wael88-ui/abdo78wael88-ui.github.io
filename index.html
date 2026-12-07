@@ -1364,5 +1364,18 @@ react-dom/cjs/react-dom.production.min.js:
   <script src="/month.js?v=1"></script>
   <link rel="stylesheet" href="/6-month.css?v=1">
 <script src="/alerts.js?v=2"></script>
+<!-- PWA: تثبيت اللوحة كبرنامج من كروم -->
+<script>
+(function () {
+  if (!("serviceWorker" in navigator)) return;
+  window.addEventListener("load", function () {
+    navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(function (reg) {
+      window.__ankSW = reg;
+    }).catch(function (err) {
+      console.warn("service worker registration failed", err);
+    });
+  });
+})();
+</script>
 </body>
 </html>
