@@ -1111,8 +1111,76 @@ react-dom/cjs/react-dom.production.min.js:
     }
     return d;
   }
+  /* ---------- المنيو وأسعار الساعة زي ما هي في اللوحة ----------
+     بتتنشر مع نفس رسالة الحالة، فالزبون بيشوف نفس الأسعار اللي في اللوحة
+     من غير أي رسايل زيادة على القناة. */
+  var BASE_DRINKS = [
+    ["\u0642\u0647\u0648\u0647", 15],
+    ["\u0634\u0627\u064a", 15],
+    ["\u0646\u0633\u0643\u0627\u0641\u064a\u0647", 20],
+    ["\u0627\u0644\u0645\u0627\u0646\u062c\u0647", 40],
+    ["\u0641\u0631\u0648\u0644\u0647", 40],
+    ["\u062c\u0648\u0627\u0641\u0647", 40],
+    ["\u0647\u0648\u062a \u0634\u0648\u0643\u0644\u064a\u062a", 35]
+  ];
+  var BASE_RATES = { down: { single: 20, double: 30 }, up: { single: 40, double: 50 } };
+
+  function readKey(k, dflt) {
+    try {
+      var raw = localStorage.getItem(PFX + k);
+      if (raw == null) return dflt;
+      var v = JSON.parse(raw);
+      return v == null ? dflt : v;
+    } catch (e) { return dflt; }
+  }
+  function okPrice(v) {
+    var n = Number(v);
+    if (v === "" || v == null || !isFinite(n) || n < 0 || n > 9999) return null;
+    return Math.round(n * 100) / 100;
+  }
+  /* نفس منيو اللوحة: الأساسي + اللي زوّده، وبعدين تعديلاته على الأسعار */
+  function menuList() {
+    var list = BASE_DRINKS.map(function (d) { return { name: d[0], price: d[1] }; });
+    var extra = readKey("ank-extra.v2", []);
+    if (Array.isArray(extra)) {
+      extra.forEach(function (d) {
+        if (!d || typeof d.name !== "string" || !d.name) return;
+        var p = okPrice(d.price);
+        list.push({ name: d.name, price: p == null ? 0 : p });
+      });
+    }
+    var over = readKey("ank-prices.v2", {});
+    if (over && typeof over === "object" && !Array.isArray(over)) {
+      Object.keys(over).forEach(function (n) {
+        var p = okPrice(over[n]);
+        if (p == null || !n) return;
+        var hit = null;
+        for (var i = 0; i < list.length; i++) if (list[i].name === n) { hit = list[i]; break; }
+        if (hit) hit.price = p; else list.push({ name: n, price: p });
+      });
+    }
+    var out = [], seen = {};
+    list.forEach(function (d) {
+      if (!d.name || seen[d.name]) return;
+      seen[d.name] = 1;
+      out.push([String(d.name).slice(0, 40), d.price]);
+    });
+    return out;
+  }
+  function rateList() {
+    var over = readKey("ank-rates.v2", {});
+    function pick(floor, mode) {
+      var v = null;
+      if (over && typeof over === "object" && !Array.isArray(over)) v = okPrice(over[floor + mode]);
+      return v == null ? BASE_RATES[floor][mode] : v;
+    }
+    return {
+      down: [pick("down", "single"), pick("down", "double")],
+      up: [pick("up", "single"), pick("up", "double")]
+    };
+  }
   function payload() {
-    return { v: 1, t: Date.now(), d: deviceMap() };
+    return { v: 1, t: Date.now(), d: deviceMap(), mn: menuList(), rt: rateList() };
   }
 
   /* سجل النشر في آخر 24 ساعة، عشان مانعديش حد القناة */
@@ -1155,7 +1223,7 @@ react-dom/cjs/react-dom.production.min.js:
       err.status = r.status;
       throw err;
     }).then(function () {
-      lastMap = JSON.stringify(snap.d);
+      lastMap = JSON.stringify([snap.d, snap.mn, snap.rt]);
       lastOkAt = Date.now();
       lastErr = "";
       sent++;
@@ -1182,7 +1250,7 @@ react-dom/cjs/react-dom.production.min.js:
   function tick() {
     if (inFlight) return;
     var now = Date.now();
-    var map = JSON.stringify(deviceMap());
+    var map = JSON.stringify([deviceMap(), menuList(), rateList()]);
 
     if (lastErr && now - lastTryAt < RETRY) return;
 
