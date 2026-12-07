@@ -1,4 +1,4 @@
-/* EL ANKBOT - تقرير الشهر. بيجمع الورديات المقفولة اللي البرنامج حافظها في أي شهر تختاره.
+/* EL ANKBOT - تقرير الشهر. بيجمع سجل المبيعات والمصروفات اللي البرنامج حافظهم في أي شهر تختاره.
    بيقرا الأرقام زي ما هي من غير ما يغيّر أي بيانات. */
 (function () {
   "use strict";
@@ -6,9 +6,8 @@
   window.__ankMonthReport = 1;
 
   var PFX = "ankbot:";
-  var K_SHIFTS = "ank-shifts.v1";
-  var K_REPORTS = "ank-shift-reports.v1";
   var K_LOG = "ank-log.v2";
+  var K_EXP = "ank-exp.v1";
 
   var MONTHS = ["يناير", "فبراير", "مارس", "أبريل", "مايو", "يونيو", "يوليو", "أغسطس", "سبتمبر", "أكتوبر", "نوفمبر", "ديسمبر"];
   var DAYS = ["الأحد", "الاتنين", "التلاتا", "الأربعا", "الخميس", "الجمعة", "السبت"];
@@ -65,72 +64,24 @@
     return d.getFullYear() + "-" + pad2(d.getMonth() + 1);
   }
 
-  /* ---------- تفاصيل الوردية: التقرير المحفوظ وقت القفل، وإلا سطور السجل اللي جوه وقتها ---------- */
-  function detailFor(shift, reports, log) {
-    var from = num(shift.from), to = num(shift.to);
-    var d = reports ? reports[String(shift.from)] : null;
-    if (d && typeof d === "object" && Array.isArray(d.devices)) {
-      return {
-        src: "saved",
-        play: num(d.playSales),
-        drinks: num(d.drinksSales),
-        discount: num(d.discount),
-        devices: d.devices,
-        drinksList: Array.isArray(d.drinks) ? d.drinks : []
-      };
-    }
-    var entries = [];
-    (Array.isArray(log) ? log : []).forEach(function (e) {
-      if (!e) return;
-      var at = num(e.at);
-      if (at >= from && at <= to) entries.push(e);
-    });
-    if (!entries.length) return null;
-    var dev = {}, agg = {}, play = 0, drinks = 0;
-    entries.forEach(function (e) {
-      var t = num(e.time), tot = num(e.total), disc = num(e.discount);
-      var drinkAmt = tot - t + disc;
-      play += t;
-      drinks += drinkAmt;
-      var n = num(e.dev);
-      var dv = dev[n] || (dev[n] = { dev: n, ms: 0, sessions: 0, total: 0, play: 0, drinks: 0 });
-      dv.ms += num(e.ms);
-      dv.sessions += 1;
-      dv.total += tot;
-      dv.play += t;
-      dv.drinks += drinkAmt;
-      var dl = e.drinkList || {};
-      Object.keys(dl).forEach(function (name) {
-        var q = num(dl[name]);
-        if (q <= 0) return;
-        var a = agg[name] || (agg[name] = { name: name, qty: 0, money: 0 });
-        a.qty += q;
-      });
-    });
-    return {
-      src: "log",
-      play: play,
-      drinks: drinks,
-      discount: 0,
-      devices: Object.keys(dev).map(function (k) { return dev[k]; }),
-      drinksList: Object.keys(agg).map(function (k) { return agg[k]; })
-    };
-  }
-
-  function closedShifts() {
-    var a = readJSON(K_SHIFTS, []);
+  /* ---------- السجل والمصروفات زي ما البرنامج حافظهم ---------- */
+  function salesLog() {
+    var a = readJSON(K_LOG, []);
     if (!Array.isArray(a)) return [];
-    return a.filter(function (s) { return s && s.from != null && s.to != null && dkey(s.from); });
+    return a.filter(function (e) { return e && e.at != null && dkey(e.at); });
+  }
+  function expenseLog() {
+    var a = readJSON(K_EXP, []);
+    if (!Array.isArray(a)) return [];
+    return a.filter(function (e) { return e && e.at != null && dkey(e.at); });
   }
 
   function monthKeys() {
     var seen = {}, keys = [];
-    closedShifts().forEach(function (s) {
-      var k = mkeyOf(s.from);
-      if (k && !seen[k]) { seen[k] = 1; keys.push(k); }
-    });
-    var cur = mkeyOf(Date.now());
-    if (cur && !seen[cur]) keys.push(cur);
+    function add(k) { if (k && !seen[k]) { seen[k] = 1; keys.push(k); } }
+    salesLog().forEach(function (e) { add(mkeyOf(e.at)); });
+    expenseLog().forEach(function (e) { add(mkeyOf(e.at)); });
+    add(mkeyOf(Date.now()));
     keys.sort();
     keys.reverse();
     return keys;
@@ -145,62 +96,60 @@
 
   /* ---------- حساب الشهر ---------- */
   function buildMonth(key) {
-    var reports = readJSON(K_REPORTS, {});
-    if (!reports || typeof reports !== "object" || Array.isArray(reports)) reports = {};
-    var log = readJSON(K_LOG, []);
-    if (!Array.isArray(log)) log = [];
-
     var st = {
       key: key, count: 0, revenue: 0, play: 0, drinks: 0, discount: 0,
-      expenses: 0, profit: 0, avg: 0, noDetail: 0, noDetailRevenue: 0, sessions: 0,
+      expenses: 0, profit: 0, avg: 0, sessions: 0, longest: 0,
       dev: {}, drk: {}, days: {}, best: null, worst: null, topDev: null, topDrink: null
     };
 
-    closedShifts().forEach(function (s) {
-      if (mkeyOf(s.from) !== key) return;
-      var d = detailFor(s, reports, log);
-      st.count += 1;
-      st.revenue += num(s.sales);
-      st.expenses += num(s.exp);
+    salesLog().forEach(function (e) {
+      if (mkeyOf(e.at) !== key) return;
+      var t = num(e.time), tot = num(e.total), disc = num(e.discount);
+      var drinkAmt = tot - t + disc;
+      st.revenue += tot;
+      st.play += t;
+      st.drinks += drinkAmt;
+      st.discount += disc;
+      st.sessions += 1;
+      if (num(e.ms) > st.longest) st.longest = num(e.ms);
 
-      if (d) {
-        st.play += num(d.play);
-        st.drinks += num(d.drinks);
-        st.discount += num(d.discount);
-        (d.devices || []).forEach(function (v) {
-          if (!v) return;
-          st.sessions += num(v.sessions);
-          var n = num(v.dev);
-          var a = st.dev[n] || (st.dev[n] = { dev: n, ms: 0, sessions: 0, total: 0 });
-          a.ms += num(v.ms);
-          a.sessions += num(v.sessions);
-          a.total += num(v.total);
-        });
-        (d.drinksList || []).forEach(function (x) {
-          if (!x || !x.name) return;
-          var a = st.drk[x.name] || (st.drk[x.name] = { name: x.name, qty: 0, money: 0 });
-          a.qty += num(x.qty);
-          a.money += num(x.money);
-        });
-      } else {
-        st.noDetail += 1;
-        st.noDetailRevenue += num(s.sales);
-      }
+      var n = num(e.dev);
+      var a = st.dev[n] || (st.dev[n] = { dev: n, ms: 0, sessions: 0, total: 0 });
+      a.ms += num(e.ms);
+      a.sessions += 1;
+      a.total += tot;
 
-      var k = dkey(s.from);
+      var dl = e.drinkList || {};
+      Object.keys(dl).forEach(function (name) {
+        var q = num(dl[name]);
+        if (q <= 0) return;
+        var d = st.drk[name] || (st.drk[name] = { name: name, qty: 0, money: 0 });
+        d.qty += q;
+      });
+
+      var k = dkey(e.at);
       var day = st.days[k] || (st.days[k] = { key: k, count: 0, revenue: 0, expenses: 0, play: 0, drinks: 0 });
       day.count += 1;
-      day.revenue += num(s.sales);
-      day.expenses += num(s.exp);
-      if (d) { day.play += num(d.play); day.drinks += num(d.drinks); }
+      day.revenue += tot;
+      day.play += t;
+      day.drinks += drinkAmt;
     });
 
-    st.profit = st.revenue - st.expenses;
-    st.avg = st.count ? st.revenue / st.count : 0;
+    expenseLog().forEach(function (e) {
+      if (mkeyOf(e.at) !== key) return;
+      var amt = num(e.amt);
+      st.expenses += amt;
+      var k = dkey(e.at);
+      var day = st.days[k] || (st.days[k] = { key: k, count: 0, revenue: 0, expenses: 0, play: 0, drinks: 0 });
+      day.expenses += amt;
+    });
 
     var days = Object.keys(st.days).map(function (k) { return st.days[k]; });
     days.sort(function (a, b) { return a.key < b.key ? -1 : a.key > b.key ? 1 : 0; });
     st.dayList = days;
+    st.count = days.length;
+    st.profit = st.revenue - st.expenses;
+    st.avg = st.count ? st.revenue / st.count : 0;
 
     if (days.length) {
       var sorted = days.slice().sort(function (a, b) { return b.revenue - a.revenue || (a.key < b.key ? -1 : 1); });
@@ -262,10 +211,10 @@
     h += pickerHTML(key);
 
     if (!m.count) {
-      h += '<div class="ank-warn">مفيش ورديات مقفولة في ' + esc(mlabel(key)) + ". أول ما تقفل وردية، هتلاقي حسابها هنا.</div>";
+      h += '<div class="ank-warn">مفيش حركة في ' + esc(mlabel(key)) + ". أول ما تسجل بيع أو مصروف، هتلاقي حسابه هنا.</div>";
       var other = monthKeys().filter(function (k) { return k !== key; });
       if (other.length) {
-        h += '<p class="ank-note">أقرب شهر فيه ورديات: ' + esc(mlabel(other[0])) + "</p>";
+        h += '<p class="ank-note">أقرب شهر فيه حركة: ' + esc(mlabel(other[0])) + "</p>";
         h += '<div class="ank-bar"><button type="button" class="ank-btn" data-ank-mon="jump" data-key="' +
           esc(other[0]) + '">افتح ' + esc(mlabel(other[0])) + "</button></div>";
       }
@@ -282,8 +231,8 @@
     h += '<h3 class="ank-h3">الحساب</h3><div class="ank-cards">';
     h += stat("المصروفات", money(m.expenses));
     h += stat("الربح", money(m.profit), m.profit < 0 ? "ank-bad" : "ank-ok");
-    h += stat("عدد الورديات", String(m.count));
-    h += stat("متوسط الوردية", money(Math.round(m.avg)));
+    h += stat("عدد الأيام", String(m.count));
+    h += stat("متوسط اليوم", money(Math.round(m.avg)));
     h += "</div>";
 
     h += '<h3 class="ank-h3">أحسن وأضعف</h3><div class="ank-cards">';
@@ -298,38 +247,23 @@
 
     h += '<h3 class="ank-h3">أيام الشهر</h3>';
     h += '<div class="ank-scroll"><table class="ank-table"><thead><tr>' +
-      "<th>اليوم</th><th>ورديات</th><th>المبيعات</th><th>المصروفات</th><th>الربح</th>" +
+      "<th>اليوم</th><th>جلسات</th><th>المبيعات</th><th>المصروفات</th><th>الربح</th>" +
       "</tr></thead><tbody>";
     m.dayList.forEach(function (d) {
       h += "<tr><td>" + esc(dlabel(d.key)) + "</td><td>" + d.count + "</td><td>" + money(d.revenue) +
         "</td><td>" + money(d.expenses) + "</td><td>" + money(d.revenue - d.expenses) + "</td></tr>";
     });
-    h += '</tbody><tfoot><tr><td>الإجمالي</td><td>' + m.count + "</td><td>" + money(m.revenue) +
+    h += '</tbody><tfoot><tr><td>الإجمالي</td><td>' + m.sessions + "</td><td>" + money(m.revenue) +
       "</td><td>" + money(m.expenses) + "</td><td>" + money(m.profit) + "</td></tr></tfoot></table></div>";
 
     h += '<h3 class="ank-h3">تفاصيل</h3><div class="ank-tab">';
-    h += line("ورديات في الشهر", String(m.count));
-    h += line("أطول وردية في الشهر", longest(m) ? fmtDur(longest(m)) : "—");
     h += line("جلسات في الشهر", String(m.sessions));
+    h += line("أطول جلسة في الشهر", m.longest ? fmtDur(m.longest) : "—");
     if (m.topDev) h += line("جهاز " + m.topDev.dev + " · جلسات", String(m.topDev.sessions));
     h += "</div>";
 
-    if (m.noDetail) {
-      h += '<p class="ank-note">' + m.noDetail + " وردية من غير تفاصيل (" + money(m.noDetailRevenue) +
-        "): اتقفلت قبل ما يتضاف تقرير الوردية، فمبيعاتها محسوبة في الإجمالي بس مش مقسومة وقت/مشروبات.</p>";
-    }
-    h += '<p class="ank-note">الربح = المبيعات − المصروفات. كل الأرقام من الورديات المقفولة المحفوظة على الجهاز، والشهر بيتحسب من يوم بداية الوردية.</p>';
+    h += '<p class="ank-note">الربح = المبيعات − المصروفات. كل الأرقام من سجل المبيعات والمصروفات المحفوظ على الجهاز، والشهر بيتحسب من تاريخ الفاتورة.</p>';
     return h + "</div>";
-  }
-
-  function longest(m) {
-    var best = 0;
-    closedShifts().forEach(function (s) {
-      if (mkeyOf(s.from) !== m.key) return;
-      var d = num(s.to) - num(s.from);
-      if (d > best) best = d;
-    });
-    return best;
   }
 
   /* ---------- الشاشة ---------- */
