@@ -424,7 +424,7 @@ function setMenu(mn,rt){
   return true;
 }
 function pollMenu(){
-  fetch(QUEUE+'/json?poll=1&since=3h',{cache:'no-store'})
+  fetch(QUEUE+'/json?poll=1&since=12h',{cache:'no-store'})
     .then(function(r){if(!r.ok)throw new Error('http '+r.status);return r.text();})
     .then(function(txt){
       var best=null,bestAt=0;
