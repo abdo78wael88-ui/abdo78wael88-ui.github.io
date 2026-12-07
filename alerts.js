@@ -1,8 +1,6 @@
 /* EL ANKBOT - تنبيهات صاحب المحل.
-   حاجتين:
-   1) تنبيه قبل ما وقت جهاز يخلص، والشاشة تفضل مولعة طول ما في جهاز شغال،
-      عشان تنبيه "خلص الوقت" اللي في البرنامج يلحق يرن قبل ما تنسى.
-   2) تذكير لو الوردية لسه مفتوحة بعد آخر اليوم.
+   تنبيه قبل ما وقت جهاز يخلص، والشاشة تفضل مولعة طول ما في جهاز شغال،
+   عشان تنبيه "خلص الوقت" اللي في البرنامج يلحق يرن قبل ما تنسى.
    بيقرا نفس مفاتيح البرنامج (ankbot:) ومش بيغيّر أي بيانات غير إعداداته هو. */
 (function () {
   "use strict";
@@ -11,15 +9,12 @@
 
   var PFX = "ankbot:";
   var K_TIMERS = "ank-timers.v2";
-  var K_SHIFT = "ank-shift.v1";
   var K_CFG = "ank-alerts.v1";
   var K_ST = "ank-alert-state.v1";
 
   var TICK = 1000;
-  var SHIFT_EVERY = 20 * 60 * 1000;      /* كل قد إيه يفكّرك تاني لو الوردية لسه مفتوحة */
-  var OLD_SHIFT = 26 * 3600 * 1000;      /* وردية عدّت 26 ساعة = منسية */
 
-  var DEF = { warnMin: 5, shiftHour: 1, sound: true, wake: true };
+  var DEF = { warnMin: 5, sound: true, wake: true };
 
   /* ---------------- تخزين ---------------- */
   function readJSON(k, d) {
@@ -88,9 +83,8 @@
     }
   }
 
-  /* ---------------- شرايط فوق وتحت ----------------
-     فوق: تنبيه وقت الجهاز. تحت: تذكير الوردية.
-     كل واحد ليه مكانه عشان ما يغطّوش على تنبيه "خلص الوقت" اللي في البرنامج. */
+  /* ---------------- شريط فوق ----------------
+     تنبيه وقت الجهاز، وله مكانه عشان ما يغطّاش على تنبيه "خلص الوقت" اللي في البرنامج. */
   var slots = {};
   var panelOpen = false;
   var deferredWarn = null;      /* تنبيه الوقت اللي جه واللوحة مفتوحة — بيظهر لما تقفل */
@@ -219,86 +213,6 @@
     hideBanner("warn");
   }
 
-  /* ---------------- الوردية ---------------- */
-  function shiftStart() {
-    var s = readJSON(K_SHIFT, null);
-    if (!s || typeof s !== "object") return 0;
-    var v = Number(s.start);
-    return isFinite(v) && v > 0 ? v : 0;
-  }
-  function todayAt(hour) {
-    var d = new Date();
-    d.setHours(hour, 0, 0, 0);
-    return d.getTime();
-  }
-  function fmtClock(ts) {
-    var d = new Date(ts), h = d.getHours(), m = d.getMinutes(), h12 = h % 12;
-    if (h12 === 0) h12 = 12;
-    return h12 + ":" + ("0" + m).slice(-2) + " " + (h < 12 ? "ص" : "م");
-  }
-  function openShiftTab() {
-    var btns = document.querySelectorAll("#root button"), i, t;
-    for (i = 0; i < btns.length; i++) {
-      t = (btns[i].textContent || "").trim();
-      if (t === "قفل الوردية") {
-        try { btns[i].click(); } catch (e) {}
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function shiftDue(now) {
-    var c = cfg(), hour = Number(c.shiftHour);
-    if (!(hour >= 0)) return null;
-    var start = shiftStart();
-    if (!start) return null;
-    var boundary = todayAt(hour);
-    if (now >= boundary && start < boundary) return { start: start, why: "day" };
-    if (now - start > OLD_SHIFT) return { start: start, why: "old" };
-    return null;
-  }
-
-  function checkShift(now) {
-    var due = shiftDue(now);
-    if (!due) { hideBanner("shift"); return; }
-    var s = st();
-    if (now < (Number(s.snoozeUntil) || 0)) return;
-    if (now - (Number(s.lastShiftAt) || 0) < SHIFT_EVERY) return;
-    s.lastShiftAt = now;
-    setSt(s);
-
-    alarm("shift");
-    var hrs = Math.round((now - due.start) / 3600000);
-    showBanner("shift", {
-      title: "الوردية لسه مفتوحة",
-      lines: [
-        "فاتحة من " + fmtClock(due.start) + " · حوالي " + hrs + " ساعة",
-        "اقفلها وانت لسه فاكر، عشان حساب اليوم يطلع صح."
-      ],
-      color: "#7d1b2f",
-      actions: [
-        {
-          label: "قفل الوردية", primary: true,
-          run: function () {
-            hideBanner("shift");
-            openShiftTab();
-          }
-        },
-        {
-          label: "بعد نص ساعة",
-          run: function () {
-            var s2 = st();
-            s2.snoozeUntil = Date.now() + 30 * 60000;
-            setSt(s2);
-            hideBanner("shift");
-          }
-        },
-        { label: "تمام", run: function () { hideBanner("shift"); } }
-      ]
-    });
-  }
-
   /* ---------------- الوقت الفاضل على كارت كل جهاز ---------------- */
   function paintCards() {
     var run = runningMap(), now = Date.now();
@@ -362,11 +276,6 @@
     var devs = Object.keys(run).map(function (n) {
       return "PS" + n + " (" + fmtLeft(run[n] - now) + ")";
     }).join(" · ");
-    var start = shiftStart();
-    var shiftLine = start
-      ? "الوردية الحالية فاتحة من " + fmtClock(start) + " · حوالي " + Math.round((now - start) / 3600000) + " ساعة"
-      : "مفيش وردية مفتوحة.";
-
     var h = '<div class="ank-wrap" style="max-width:560px;margin:0 auto;padding:18px 14px 44px;box-sizing:border-box">';
     h += '<h2 class="ank-h">التنبيهات</h2>';
     h += '<p class="ank-note" id="ank-al-live">' + (devs ? "الأجهزة الشغالة دلوقتي: " + devs : "مفيش أجهزة شغالة دلوقتي.") + "</p>";
@@ -389,20 +298,6 @@
     h += '<div class="ank-bar" style="margin-top:12px">';
     h += '<button type="button" class="ank-btn off" data-a="test">جرّب الصوت</button>';
     h += "</div>";
-    h += "</section>";
-
-    h += '<section class="ank-sec">';
-    h += '<h2 class="ank-h">قفل الوردية</h2>';
-    h += '<p class="ank-note">' + shiftLine + "</p>";
-    h += '<div class="ank-lab">فكّرني أقفل الوردية الساعة</div>';
-    h += '<div class="ank-chips">';
-    h += chip("مقفول", Number(c.shiftHour) < 0, "shift", "-1");
-    h += chip("12 ص", Number(c.shiftHour) === 0, "shift", "0");
-    h += chip("1 ص", Number(c.shiftHour) === 1, "shift", "1");
-    h += chip("2 ص", Number(c.shiftHour) === 2, "shift", "2");
-    h += chip("3 ص", Number(c.shiftHour) === 3, "shift", "3");
-    h += "</div>";
-    h += '<p class="ank-note">لو الوردية لسه مفتوحة بعد الساعة دي، هيفضل فاكرك كل شوية لحد ما تقفلها.</p>';
     h += "</section>";
 
     h += '<section class="ank-sec">';
@@ -439,7 +334,6 @@
     panelOpen = true;
     if (slots.warn && slots.warn.el) deferredWarn = slots.warn.opts || null;
     hideBanner("warn");
-    hideBanner("shift");
     startPanelLive();
     try { window.scrollTo(0, 0); } catch (e) {}
     el.scrollTop = 0;
@@ -483,7 +377,6 @@
     if (act === "close") { ev.preventDefault(); closePanel(); return; }
     if (act === "warn") { ev.preventDefault(); setCfg({ warnMin: Number(v) }); rerender(); return; }
     if (act === "wake") { ev.preventDefault(); setCfg({ wake: v === "1" }); checkWake(); rerender(); return; }
-    if (act === "shift") { ev.preventDefault(); setCfg({ shiftHour: Number(v) }); rerender(); return; }
     if (act === "test") {
       ev.preventDefault();
       setCfg({ sound: true });
@@ -543,15 +436,13 @@
       try { paintCards(); } catch (e) {}
     }, TICK);
 
-    setTimeout(function () { try { checkShift(Date.now()); } catch (e) {} }, 4000);
-    setInterval(function () { try { checkShift(Date.now()); } catch (e) {} }, 20000);
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
 
   window.__ankAlertsApi = {
-    cfg: cfg, setCfg: setCfg, running: runningMap, checkWarn: checkWarn, checkShift: checkShift,
+    cfg: cfg, setCfg: setCfg, running: runningMap, checkWarn: checkWarn,
     open: openPanel, close: closePanel, state: st, hide: hideBanner
   };
 })();
