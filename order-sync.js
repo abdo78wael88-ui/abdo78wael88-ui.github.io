@@ -81,13 +81,22 @@
     }
     if (Object.keys(map).length) return map;
     /* نفس حسابات التطبيق لو المنيو مش معروض */
-    BASE.forEach(function (d) { map[d.name] = d.price; });
+    var ren = readJSON(PFX + "ank-rename.v1", {});
+    if (!ren || typeof ren !== "object" || Array.isArray(ren)) ren = {};
+    var hid = readJSON(PFX + "ank-hidden.v1", []);
+    if (!Array.isArray(hid)) hid = [];
+    BASE.forEach(function (d) {
+      if (hid.indexOf(d.name) >= 0) return;
+      var nm = typeof ren[d.name] === "string" && ren[d.name] ? ren[d.name] : d.name;
+      map[nm] = d.price;
+    });
     var extra = readJSON(PFX + "ank-extra.v2", []);
     if (Array.isArray(extra)) extra.forEach(function (d) { if (d && d.name) map[d.name] = Number(d.price) || 0; });
     var over = readJSON(PFX + "ank-prices.v2", {});
     if (over && typeof over === "object") Object.keys(over).forEach(function (k) {
       var v = over[k];
-      if (v !== "" && v != null && Number(v) >= 0) map[k] = Number(v);
+      if (v === "" || v == null || !(Number(v) >= 0)) return;
+      if (Object.prototype.hasOwnProperty.call(map, k)) map[k] = Number(v);
     });
     return map;
   }
