@@ -185,9 +185,16 @@
       if (remote && remote.text) {
         var r = null;
         try { r = JSON.parse(remote.text); } catch (e) { r = null; }
-        if (r && r.device && r.device !== c.device && rowsOf(r.data) > built.rows) {
+        var rRows = r ? rowsOf(r.data) : 0;
+        if (r && rRows > 0 && built.rows === 0) {
           busy = false;
-          state = { kind: "other", at: r.exportedAt ? Date.parse(r.exportedAt) : 0, rows: rowsOf(r.data) };
+          state = { kind: "blank", at: r.exportedAt ? Date.parse(r.exportedAt) : 0, rows: rRows };
+          render();
+          return;
+        }
+        if (r && r.device && r.device !== c.device && rRows > built.rows) {
+          busy = false;
+          state = { kind: "other", at: r.exportedAt ? Date.parse(r.exportedAt) : 0, rows: rRows };
           render();
           return;
         }
@@ -286,6 +293,11 @@
     if (state.kind === "busy") return '<p class="ank-note" style="margin-top:0">بيحفظ على النت...</p>';
     if (state.kind === "err") {
       return '<p class="ank-note" style="margin-top:0;color:#ff3d71">' + esc(state.text) + "</p>";
+    }
+    if (state.kind === "blank") {
+      var bAt = state.at ? " · " + esc(stamp(state.at)) : "";
+      return '<p class="ank-note" style="margin-top:0;color:#ffb300">الجهاز ده مفيهوش بيانات، وفي نسخة على النت فيها ' +
+        state.rows + " سطر" + bAt + '. مش هكتب فوقها. اضغط «رجّع من النت» لو عايز ترجّعها.</p>';
     }
     if (state.kind === "other") {
       return '<p class="ank-note" style="margin-top:0;color:#ffb300">في نسخة أحدث من جهاز تاني على النت (' +
