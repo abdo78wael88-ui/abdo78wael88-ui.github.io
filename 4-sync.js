@@ -157,7 +157,9 @@
     var out = [];
     order.forEach(function (f) {
       var na = A[f] ? A[f].n : 0, nl = L[f] ? L[f].n : 0, nr = R[f] ? R[f].n : 0;
-      var n = nl + nr - na;
+      var n;
+      if (na > 0 && (nl < na || nr < na)) n = Math.min(nl, nr);
+      else n = Math.max(nl, nr);
       if (n < 0) n = 0;
       var item = (L[f] && L[f].item) || (R[f] && R[f].item) || (A[f] && A[f].item);
       for (var i = 0; i < n; i++) out.push(clone(item));
