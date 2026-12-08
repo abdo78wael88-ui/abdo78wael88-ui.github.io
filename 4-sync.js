@@ -214,6 +214,7 @@
     opts = opts || {};
     var init = {
       method: opts.method || "GET",
+      cache: "no-store",
       headers: {
         Authorization: "Bearer " + c.token,
         Accept: "application/vnd.github+json",
