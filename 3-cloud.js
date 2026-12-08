@@ -11,6 +11,7 @@
   var FILE = "backup.json";
   var API = "https://api.github.com";
   var LOG_KEY = "ankbot:ank-log.v2";
+  var FX_KEY = "ankbot:ank-monthly.v1";   /* المصاريف الثابتة */
   var SKIP_KEYS = { "ankbot:ank-snapshots.v1": 1, "ankbot:ank-pub-log.v1": 1 };
   var MIN_GAP = 90 * 1000;                /* أقل مسافة بين رفعتين */
   var DEBOUNCE = 8 * 1000;                /* بعد آخر تغيير */
@@ -54,6 +55,33 @@
     for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
     return new TextDecoder().decode(bytes);
   }
+  var FX_WARN = "النسخة دي مفيهاش المصاريف الثابتة (إيجار وميه وكهربا) لأنها اتعملت قبل ما تتسجل. لو رجّعت النسخة دي، أرقام المصاريف الثابتة اللي كتبتها هتتمسح.";
+  function fxAmounts(list) {
+    if (!Array.isArray(list)) return false;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      if (!it) continue;
+      var s = String(it.amt == null ? "" : it.amt).replace(/[^\d.\-]/g, "");
+      if (!s) continue;
+      var n = Number(s);
+      if (isFinite(n) && n !== 0) return true;
+    }
+    return false;
+  }
+  function hasFixedCosts(data) {
+    var raw = (data || {})[FX_KEY];
+    if (raw == null) return false;
+    var v = null;
+    try { v = JSON.parse(raw); } catch (e) { return false; }
+    if (Array.isArray(v)) return fxAmounts(v);
+    if (!v || typeof v !== "object" || !v.months || typeof v.months !== "object") return false;
+    var keys = Object.keys(v.months);
+    for (var k = 0; k < keys.length; k++) {
+      if (fxAmounts(v.months[keys[k]])) return true;
+    }
+    return false;
+  }
+
   function rowsOf(data) {
     try {
       var a = JSON.parse((data || {})[LOG_KEY] || "[]");
@@ -324,6 +352,7 @@
     h += '<div class="ank-tl"><span>مصروفات</span><b>' + (p.expenses || 0) + "</b></div>";
     h += "</div>";
     h += '<div class="ank-warn" style="margin-top:10px">لو رجّعت النسخة دي، كل البيانات اللي عندك دلوقتي هتتبدل باللي في النسخة. هعمل نسخة من الوضع الحالي الأول، فتقدر ترجع فيها.</div>';
+    if (!hasFixedCosts(preview.data)) h += '<div class="ank-warn" style="margin-top:10px">' + esc(FX_WARN) + "</div>";
     h += '<div class="ank-bar" style="margin-top:12px">' +
       '<button type="button" class="ank-btn" data-ank-cloud="restore-do">رجّع النسخة دي</button>' +
       '<button type="button" class="ank-btn off" data-ank-cloud="restore-cancel">إلغاء</button></div>';
@@ -450,7 +479,7 @@
       ev.preventDefault();
       if (t.getAttribute("data-armed") !== "1") {
         t.setAttribute("data-armed", "1");
-        t.textContent = "متأكد؟ البيانات الحالية هتتبدل";
+        t.textContent = hasFixedCosts(preview.data) ? "متأكد؟ البيانات الحالية هتتبدل" : "متأكد؟ المصاريف الثابتة هتتمسح";
         return;
       }
       doRestore();
