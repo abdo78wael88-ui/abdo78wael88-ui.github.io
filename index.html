@@ -153,6 +153,41 @@ react-dom/cjs/react-dom.production.min.js:
     };
   }
 
+
+  /* ---------- المصاريف الثابتة (إيجار/ميه/كهربا) ----------
+     النسخ القديمة اتعملت قبل ما الميزة دي توجد، فمفيهاش المفتاح ده.
+     بنقول للمستخدم قبل ما يرجّع إن أرقامه هتتمسح. */
+  var K_MONTHLY = "ank-monthly.v1";
+  var FX_WARN = "النسخة دي مفيهاش المصاريف الثابتة (إيجار وميه وكهربا) لأنها اتعملت قبل ما تتسجل. لو رجّعت النسخة دي، أرقام المصاريف الثابتة اللي كتبتها هتتمسح.";
+
+  function fxAmounts(list) {
+    if (!Array.isArray(list)) return false;
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      if (!it) continue;
+      var s = String(it.amt == null ? "" : it.amt).replace(/[^\d.\-]/g, "");
+      if (!s) continue;
+      var n = Number(s);
+      if (isFinite(n) && n !== 0) return true;
+    }
+    return false;
+  }
+
+  /* هل النسخة دي فيها أرقام مصاريف ثابتة مكتوبة؟ */
+  function hasFixedCosts(data) {
+    var raw = (data || {})[PFX + K_MONTHLY];
+    if (raw == null) return false;
+    var v = null;
+    try { v = JSON.parse(raw); } catch (e) { return false; }
+    if (Array.isArray(v)) return fxAmounts(v);          /* الشكل القديم: لستة واحدة */
+    if (!v || typeof v !== "object" || !v.months || typeof v.months !== "object") return false;
+    var keys = Object.keys(v.months);
+    for (var k = 0; k < keys.length; k++) {
+      if (fxAmounts(v.months[keys[k]])) return true;
+    }
+    return false;
+  }
+
   /* ---------- the backup file ---------- */
   function buildBackup() {
     var now = Date.now();
@@ -418,6 +453,7 @@ react-dom/cjs/react-dom.production.min.js:
     h += '<div class="ank-tl"><span>مشروبات مضافة</span><b>' + p.extra + "</b></div>";
     h += "</div>";
     h += '<div class="ank-warn" style="margin-top:10px">لو رجّعت النسخة دي، كل البيانات اللي عندك دلوقتي هتتبدل باللي في الملف. هعمل نسخة من الوضع الحالي الأول، فتقدر ترجع فيها.</div>';
+    if (!hasFixedCosts(pending.data)) h += '<div class="ank-warn" style="margin-top:10px">' + esc(FX_WARN) + "</div>";
     h += '<div class="ank-bar" style="margin-top:12px">' +
       '<button type="button" class="ank-btn" data-ank-bk="confirm">رجّع النسخة دي</button>' +
       '<button type="button" class="ank-btn off" data-ank-bk="cancel">إلغاء</button></div>';
@@ -496,6 +532,21 @@ react-dom/cjs/react-dom.production.min.js:
     if (el) el.innerHTML = snapsHTML();
   }
 
+  /* سطر تحذير تحت النسخة اللي هترجّع */
+  function fxWarnUnder(btn) {
+    var row = btn;
+    while (row && row !== document && !(row.getAttribute && row.getAttribute("data-snap") != null)) row = row.parentNode;
+    if (!row || row === document || !row.parentNode) return false;
+    if (row.parentNode.querySelector("[data-ank-fxwarn]")) return true;
+    var w = document.createElement("div");
+    w.className = "ank-warn";
+    w.setAttribute("data-ank-fxwarn", "1");
+    w.style.margin = "0 0 10px";
+    w.textContent = FX_WARN;
+    row.parentNode.insertBefore(w, row.nextSibling);
+    return true;
+  }
+
   function onClick(ev) {
     var t = ev.target;
     while (t && t !== document && !(t.getAttribute && t.getAttribute("data-ank-bk"))) t = t.parentNode;
@@ -521,7 +572,7 @@ react-dom/cjs/react-dom.production.min.js:
       if (!pending) return;
       if (t.getAttribute("data-armed") !== "1") {
         t.setAttribute("data-armed", "1");
-        t.textContent = "متأكد؟ البيانات الحالية هتتبدل";
+        t.textContent = hasFixedCosts(pending.data) ? "متأكد؟ البيانات الحالية هتتبدل" : "متأكد؟ المصاريف الثابتة هتتمسح";
         return;
       }
       var data = pending.data;
@@ -541,7 +592,12 @@ react-dom/cjs/react-dom.production.min.js:
       if (!rec) return;
       if (t.getAttribute("data-armed") !== "1") {
         t.setAttribute("data-armed", "1");
-        t.textContent = "متأكد؟";
+        if (hasFixedCosts(rec.data)) {
+          t.textContent = "متأكد؟";
+        } else {
+          t.textContent = "متأكد؟ المصاريف الثابتة هتتمسح";
+          if (!fxWarnUnder(t)) msg(FX_WARN, "bad");
+        }
         return;
       }
       if (applyData(rec.data)) {
