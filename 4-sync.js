@@ -26,7 +26,7 @@
   var POLL_HIDDEN = 45000;
   var DEBOUNCE = 4000; function fixTimers(vals) { var m = vals && vals["ankbot:ank-timers.v2"]; if (!m || typeof m !== "object") return; Object.keys(m).forEach(function (d) { var t = m[d]; if (t && typeof t === "object" && t.stop != null && t.cd) { delete t.cd; } }); }
 
-  var IDLE_MS = 4000, lastAct = nowTs(), rateLeft = -1, blockedUntil = 0; function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
+  var IDLE_MS = 4000, lastAct = nowTs(), rateLeft = -1, blockedUntil = 0, keyBad = false; function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
   var applying = false;
   var pending = null;      /* الحالة اللي مستنية تتطبق على الصفحة */
   var state = { kind: "idle" };
@@ -235,7 +235,7 @@
           throw e;
         }
         if (!r.ok) {
-          var e2 = new Error("http " + r.status); e2.retryAfter = (function () { if (r.status !== 403 && r.status !== 429) return 0; var ra = r.headers.get("Retry-After"), raMs = NaN; if (ra) { var raNum = Number(ra); if (!isNaN(raNum)) raMs = raNum * 1000; else { var raDate = Date.parse(ra); if (!isNaN(raDate)) raMs = raDate - nowTs(); } } if (isNaN(raMs) || raMs <= 0) { var rs = Number(r.headers.get("X-RateLimit-Reset")); if (!isNaN(rs) && rs > 0) raMs = Math.max(5000, rs * 1000 - nowTs()); } if (isNaN(raMs) || raMs <= 0) raMs = 45000; return Math.min(Math.max(raMs, 5000), 3600000); })(); if (e2.retryAfter) blockedUntil = nowTs() + e2.retryAfter;
+          var e2 = new Error("http " + r.status); var remH = r.headers.get("X-RateLimit-Remaining"), remN = (remH === null || remH === "") ? null : Number(remH); e2.keyBad = (r.status === 401 || (r.status === 403 && remN !== null && remN > 0)); if (e2.keyBad) { markKeyBad(300000); } else if (r.status === 403 || r.status === 429) { e2.retryAfter = (function () { var ra = r.headers.get("Retry-After"), raMs = NaN; if (ra) { var raNum = Number(ra); if (!isNaN(raNum)) raMs = raNum * 1000; else { var raDate = Date.parse(ra); if (!isNaN(raDate)) raMs = raDate - nowTs(); } } if (isNaN(raMs) || raMs <= 0) { var rs = Number(r.headers.get("X-RateLimit-Reset")); if (!isNaN(rs) && rs > 0) raMs = Math.max(5000, rs * 1000 - nowTs()); } if (isNaN(raMs) || raMs <= 0) raMs = 45000; return Math.min(Math.max(raMs, 5000), 3600000); })(); if (e2.retryAfter) blockedUntil = nowTs() + e2.retryAfter; }
           e2.status = r.status;
           throw e2;
         }
@@ -283,13 +283,13 @@
     }
   }
 
-  function clearBlock() { var c0 = readCfg(); if (!blockedUntil && !(c0 && c0.sync && c0.sync.retryAt)) return; blockedUntil = 0; patchCfg(function (x) { if (x.sync) { delete x.sync.retryAt; delete x.sync.lastErr; } }); } /* ---------- one sync cycle ---------- */
+  function clearBlock() { var c0 = readCfg(); if (!blockedUntil && !(c0 && c0.sync && (c0.sync.retryAt || c0.sync.keyBad))) return; blockedUntil = 0; keyBad = false; patchCfg(function (x) { if (x.sync) { delete x.sync.retryAt; delete x.sync.lastErr; delete x.sync.keyBad; } }); } function markKeyBad(wait) { keyBad = true; blockedUntil = nowTs() + wait; patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.retryAt = blockedUntil; x.sync.keyBad = 1; }); state = { kind: "badkey", until: blockedUntil }; render(); } /* ---------- one sync cycle ---------- */
   function cycle() {
     var c = readCfg();
     if (!c || !c.token) { state = { kind: "nokey" }; render(); return; }
     var sc = syncCfg(c);
     if (!sc || !sc.on) { state = { kind: "off" }; render(); return; }
-    var until = blockedUntil || Number(sc.retryAt) || 0; if (nowTs() < until) { state = { kind: "wait", until: until }; render(); return; } if (busy || applying) return;
+    var until = blockedUntil || Number(sc.retryAt) || 0; if (nowTs() < until) { state = (keyBad || sc.keyBad) ? { kind: "badkey", until: until } : { kind: "wait", until: until }; render(); return; } if (busy || applying) return;
     if (pending) { render(); return; }   /* مستنيين ما يتطبقش فوق شغل قديم */
 
     busy = true;
@@ -359,13 +359,13 @@
       }, function (e) {
         if (e && (e.status === 409 || e.status === 422)) { busy = false; return; }
         busy = false;
-        state = { kind: "err", text: errText(e) };
+        if (!keyBad) state = { kind: "err", text: errText(e) };
         patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastErr = errText(e); });
         render();
       });
     }).catch(function (e) {
       busy = false;
-      state = { kind: "err", text: errText(e) };
+      if (!keyBad) state = { kind: "err", text: errText(e) };
       patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastErr = errText(e); });
       render();
     });
@@ -416,8 +416,8 @@
       h += '<div class="ank-bar" style="margin-top:8px"><button type="button" class="ank-btn" data-ank-sync="apply">حدّث الصفحة</button></div>';
       return h;
     }
-    if (state.kind === "wait" || state.kind === "err") {
-      if (state.kind === "wait") { var left = Math.max(1, Math.round(((state.until || 0) - nowTs()) / 1000)); h += '<p class="ank-note" style="margin-top:0;color:#ffb300">جيتهاب رفض الطلبات دلوقتي، فالمزامنة واقفة مؤقتًا. هترجع لوحدها بعد حوالي ' + left + ' ثانية، والبيانات اللي عندك زي ما هي.</p>'; } else h += '<p class="ank-note" style="margin-top:0;color:#ff3d71">' + esc(state.text) + "</p>";
+    if (state.kind === "wait" || state.kind === "badkey" || state.kind === "err") {
+      if (state.kind === "badkey") { h += '<p class="ank-note" style="margin-top:0;color:#ff3d71">المفتاح مش مقبول، فالمزامنة واقفة. ابعتلي وأنا أعملك مفتاح جديد، وبعد ما تحطه اضغط «شغّل المزامنة» تاني.</p>'; } else if (state.kind === "wait") { var left = Math.max(1, Math.round(((state.until || 0) - nowTs()) / 1000)); h += '<p class="ank-note" style="margin-top:0;color:#ffb300">جيتهاب رفض الطلبات دلوقتي، فالمزامنة واقفة مؤقتًا. هترجع لوحدها بعد حوالي ' + left + ' ثانية، والبيانات اللي عندك زي ما هي.</p>'; } else h += '<p class="ank-note" style="margin-top:0;color:#ff3d71">' + esc(state.text) + "</p>";
     } else {
       h += '<p class="ank-note" style="margin-top:0;color:#00e676">المزامنة شغالة ✓' +
         (sc.lastPull ? " · آخر تحديث: " + esc(stamp(sc.lastPull)) : "") + "</p>";
@@ -478,7 +478,7 @@
     if (!c || !c.token) { state = { kind: "nokey" }; render(); return false; }
     patchCfg(function (x) {
       if (!x.sync) x.sync = {};
-      x.sync.on = 1;
+      x.sync.on = 1; delete x.sync.retryAt; delete x.sync.keyBad; blockedUntil = 0; keyBad = false;
       x.sync.onAt = nowTs();
       if (!x.sync.base) x.sync.base = {};
       if (!x.sync.at) x.sync.at = {};
