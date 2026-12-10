@@ -22,11 +22,11 @@
     "ankbot:ank-order-seen.v1": 1,
     "ankbot:ank-order-pending.v1": 1
   };
-  var POLL_VISIBLE = 5000;
+  var POLL_VISIBLE = 3000;
   var POLL_HIDDEN = 45000;
   var DEBOUNCE = 4000; function fixTimers(vals) { var m = vals && vals["ankbot:ank-timers.v2"]; if (!m || typeof m !== "object") return; Object.keys(m).forEach(function (d) { var t = m[d]; if (t && typeof t === "object" && t.stop != null && t.cd) { delete t.cd; } }); }
 
-  var IDLE_MS = 10000, lastAct = nowTs(); function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
+  var IDLE_MS = 4000, lastAct = nowTs(); function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
   var applying = false;
   var pending = null;      /* الحالة اللي مستنية تتطبق على الصفحة */
   var state = { kind: "idle" };
