@@ -299,7 +299,7 @@
     var baseRaw = sc.base || {};
     var baseVals = decode(baseRaw);
 
-    getRemote(c, sc.etag).then(function (remote) {
+    var etag = eq(localRaw, baseRaw) ? sc.etag : ""; getRemote(c, etag).then(function (remote) {
       if (remote && remote.notModified) { busy = false; clearBlock(); patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastPull = nowTs(); if (remote.etag) x.sync.etag = remote.etag; }); state = { kind: "on", at: nowTs() }; render(); return; } var remoteRaw = (remote && remote.data) || {};
       var remoteVals = decode(remoteRaw);
       var remoteAt = (remote && remote.atMap) || {};
