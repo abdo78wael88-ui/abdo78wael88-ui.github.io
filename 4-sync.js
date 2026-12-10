@@ -235,7 +235,7 @@
           throw e;
         }
         if (!r.ok) {
-          var e2 = new Error("http " + r.status); e2.retryAfter = (function () { if (r.status !== 403 && r.status !== 429) return 0; var ra = r.headers.get("Retry-After"), raMs = NaN; if (ra) { var raNum = Number(ra); if (!isNaN(raNum)) raMs = raNum * 1000; else { var raDate = Date.parse(ra); if (!isNaN(raDate)) raMs = raDate - nowTs(); } } if (isNaN(raMs) || raMs <= 0) { var rs = Number(r.headers.get("X-RateLimit-Reset")); if (!isNaN(rs) && rs > 0) raMs = Math.max(5000, rs * 1000 - nowTs()); } if (isNaN(raMs) || raMs <= 0) raMs = 45000; return Math.min(Math.max(raMs, 5000), 3600000); })();
+          var e2 = new Error("http " + r.status); e2.retryAfter = (function () { if (r.status !== 403 && r.status !== 429) return 0; var ra = r.headers.get("Retry-After"), raMs = NaN; if (ra) { var raNum = Number(ra); if (!isNaN(raNum)) raMs = raNum * 1000; else { var raDate = Date.parse(ra); if (!isNaN(raDate)) raMs = raDate - nowTs(); } } if (isNaN(raMs) || raMs <= 0) { var rs = Number(r.headers.get("X-RateLimit-Reset")); if (!isNaN(rs) && rs > 0) raMs = Math.max(5000, rs * 1000 - nowTs()); } if (isNaN(raMs) || raMs <= 0) raMs = 45000; return Math.min(Math.max(raMs, 5000), 3600000); })(); if (e2.retryAfter) blockedUntil = nowTs() + e2.retryAfter;
           e2.status = r.status;
           throw e2;
         }
@@ -283,7 +283,7 @@
     }
   }
 
-  function clearBlock() {     var c0 = readCfg();     if (!blockedUntil && !(c0 && c0.sync && c0.sync.retryAt)) return;     blockedUntil = 0;     patchCfg(function (x) { if (x.sync) { delete x.sync.retryAt; delete x.sync.lastErr; } });   }    function failWith(e) {     busy = false;     if (e && e.retryAfter) {       blockedUntil = nowTs() + e.retryAfter;       patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.retryAt = blockedUntil; });       state = { kind: "wait", until: blockedUntil };       render();       return;     }     state = { kind: "err", text: errText(e) };     patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastErr = errText(e); });     render();   }    /* ---------- one sync cycle ---------- */
+  function clearBlock() { var c0 = readCfg(); if (!blockedUntil && !(c0 && c0.sync && c0.sync.retryAt)) return; blockedUntil = 0; patchCfg(function (x) { if (x.sync) { delete x.sync.retryAt; delete x.sync.lastErr; } }); } /* ---------- one sync cycle ---------- */
   function cycle() {
     var c = readCfg();
     if (!c || !c.token) { state = { kind: "nokey" }; render(); return; }
