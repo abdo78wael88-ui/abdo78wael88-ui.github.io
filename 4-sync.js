@@ -26,7 +26,7 @@
   var POLL_HIDDEN = 45000;
   var DEBOUNCE = 4000; function fixTimers(vals) { var m = vals && vals["ankbot:ank-timers.v2"]; if (!m || typeof m !== "object") return; Object.keys(m).forEach(function (d) { var t = m[d]; if (t && typeof t === "object" && t.stop != null && t.cd) { delete t.cd; } }); }
 
-  var IDLE_MS = 4000, lastAct = nowTs(), rateLeft = -1; function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
+  var IDLE_MS = 4000, lastAct = nowTs(), rateLeft = -1, blockedUntil = 0; function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
   var applying = false;
   var pending = null;      /* الحالة اللي مستنية تتطبق على الصفحة */
   var state = { kind: "idle" };
@@ -228,7 +228,7 @@
       init.body = JSON.stringify(opts.body);
     }
     return fetch(API + path, init).then(function (r) {
-      var rl = Number(r.headers.get("X-RateLimit-Remaining")); if (!isNaN(rl)) rateLeft = rl; if (r.status === 304) return { notModified: true, etag: r.headers.get("ETag") || "" }; return r.text().then(function (t) {
+      var rlh = r.headers.get("X-RateLimit-Remaining"); if (rlh !== null && rlh !== "") { var rl = Number(rlh); if (!isNaN(rl)) { rateLeft = rl; if (rl === 0) { var rs0 = Number(r.headers.get("X-RateLimit-Reset")); blockedUntil = nowTs() + (isNaN(rs0) || rs0 <= 0 ? 60000 : Math.max(5000, rs0 * 1000 - nowTs())); } } } if (r.status === 304) return { notModified: true, etag: r.headers.get("ETag") || "" }; return r.text().then(function (t) {
         if (r.status === 404) {
           var e = new Error("not found");
           e.status = 404;
@@ -283,7 +283,7 @@
     }
   }
 
-  /* ---------- one sync cycle ---------- */
+  function clearBlock() {     var c0 = readCfg();     if (!blockedUntil && !(c0 && c0.sync && c0.sync.retryAt)) return;     blockedUntil = 0;     patchCfg(function (x) { if (x.sync) { delete x.sync.retryAt; delete x.sync.lastErr; } });   }    function failWith(e) {     busy = false;     if (e && e.retryAfter) {       blockedUntil = nowTs() + e.retryAfter;       patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.retryAt = blockedUntil; });       state = { kind: "wait", until: blockedUntil };       render();       return;     }     state = { kind: "err", text: errText(e) };     patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastErr = errText(e); });     render();   }    /* ---------- one sync cycle ---------- */
   function cycle() {
     var c = readCfg();
     if (!c || !c.token) { state = { kind: "nokey" }; render(); return; }
@@ -300,7 +300,7 @@
     var baseVals = decode(baseRaw);
 
     getRemote(c, sc.etag).then(function (remote) {
-      if (remote && remote.notModified) { busy = false; patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastPull = nowTs(); if (remote.etag) x.sync.etag = remote.etag; }); state = { kind: "on", at: nowTs() }; render(); return; } var remoteRaw = (remote && remote.data) || {};
+      if (remote && remote.notModified) { busy = false; clearBlock(); patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastPull = nowTs(); if (remote.etag) x.sync.etag = remote.etag; }); state = { kind: "on", at: nowTs() }; render(); return; } var remoteRaw = (remote && remote.data) || {};
       var remoteVals = decode(remoteRaw);
       var remoteAt = (remote && remote.atMap) || {};
 
@@ -374,7 +374,7 @@
   function errText(e) {
     if (!e) return "حصلت مشكلة ومش عارف سببها.";
     if (e.status === 401) return "المفتاح مش مقبول. كلمني وأنا أعملك واحد جديد.";
-    if (e.status === 403) return "جيتهاب رافض الطلب دلوقتي. هجرب تاني بعدين.";
+    if (e.status === 403) return "جيتهاب رافض الطلب دلوقتي. هجرب تاني بعدين.";     if (e.status === 429) return "جيتهاب بيوقف الطلبات دلوقتي (حد الاستخدام). هجرب تاني لوحده.";
     if (e.status === 404) return "مش لاقي ملف المزامنة. كلمني.";
     if (e.status) return "جيتهاب رجّع خطأ " + e.status + ". هجرب تاني.";
     return "النت واقف أو جيتهاب مش رادّ. هجرب لوحده.";
