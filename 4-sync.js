@@ -22,11 +22,11 @@
     "ankbot:ank-order-seen.v1": 1,
     "ankbot:ank-order-pending.v1": 1
   };
-  var POLL_VISIBLE = 3000;
+  var POLL_VISIBLE = 1000;
   var POLL_HIDDEN = 45000;
   var DEBOUNCE = 4000; function fixTimers(vals) { var m = vals && vals["ankbot:ank-timers.v2"]; if (!m || typeof m !== "object") return; Object.keys(m).forEach(function (d) { var t = m[d]; if (t && typeof t === "object" && t.stop != null && t.cd) { delete t.cd; } }); }
 
-  var IDLE_MS = 4000, lastAct = nowTs(); function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
+  var IDLE_MS = 4000, lastAct = nowTs(), rateLeft = -1; function markAct() { lastAct = nowTs(); } ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "scroll"].forEach(function (ev) { document.addEventListener(ev, markAct, true); }); function editableEl(el) { if (!el) return false; var tg = (el.tagName || "").toUpperCase(); return tg === "INPUT" || tg === "TEXTAREA" || tg === "SELECT" || !!el.isContentEditable; } function hasOpenField() { if (editableEl(document.activeElement)) return true; var els = document.querySelectorAll("input,textarea,select"), i, e; for (i = 0; i < els.length; i++) { e = els[i]; if (!e.getClientRects().length) continue; if ((e.tagName || "").toUpperCase() === "SELECT") return true; if (e.isContentEditable) return true; if (String(e.value == null ? "" : e.value).trim()) return true; } return false; } function autoApply() { if (!pending || busy || applying || document.hidden) return; if (nowTs() - lastAct < IDLE_MS) return; if (hasOpenField()) return; applyPending(); } setInterval(autoApply, 1000);   var busy = false;
   var applying = false;
   var pending = null;      /* الحالة اللي مستنية تتطبق على الصفحة */
   var state = { kind: "idle" };
@@ -223,12 +223,12 @@
         "X-GitHub-Api-Version": "2022-11-28"
       }
     };
-    if (opts.body) {
+    if (opts.etag) init.headers["If-None-Match"] = opts.etag; if (opts.body) {
       init.headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(opts.body);
     }
     return fetch(API + path, init).then(function (r) {
-      return r.text().then(function (t) {
+      var rl = Number(r.headers.get("X-RateLimit-Remaining")); if (!isNaN(rl)) rateLeft = rl; if (r.status === 304) return { notModified: true, etag: r.headers.get("ETag") || "" }; return r.text().then(function (t) {
         if (r.status === 404) {
           var e = new Error("not found");
           e.status = 404;
@@ -239,17 +239,17 @@
           e2.status = r.status;
           throw e2;
         }
-        return t ? JSON.parse(t) : null;
+        var j = t ? JSON.parse(t) : null; if (j && typeof j === "object") { j.etag = r.headers.get("ETag") || ""; } return j;
       });
     });
   }
-  function getRemote(c) {
-    return api(c, "/repos/" + repoName(c) + "/contents/" + FILE).then(function (j) {
+  function getRemote(c, etag) {
+    return api(c, "/repos/" + repoName(c) + "/contents/" + FILE, { etag: etag }).then(function (j) { if (j && j.notModified) return { notModified: true, etag: j.etag || etag || "" };
       var txt = unb64(j.content || "");
       var doc = null;
       try { doc = JSON.parse(txt); } catch (e) { doc = null; }
       if (!doc || typeof doc !== "object" || !doc.data) return null;
-      return { sha: j.sha, rev: Number(doc.rev) || 0, at: doc.at || 0, device: doc.device || "", atMap: doc.atMap || {}, data: doc.data };
+      return { sha: j.sha, rev: Number(doc.rev) || 0, at: doc.at || 0, device: doc.device || "", atMap: doc.atMap || {}, data: doc.data, etag: j.etag || etag || "" };
     }, function (e) {
       if (e && e.status === 404) return null;
       throw e;
@@ -299,8 +299,8 @@
     var baseRaw = sc.base || {};
     var baseVals = decode(baseRaw);
 
-    getRemote(c).then(function (remote) {
-      var remoteRaw = (remote && remote.data) || {};
+    getRemote(c, sc.etag).then(function (remote) {
+      if (remote && remote.notModified) { busy = false; patchCfg(function (x) { if (!x.sync) x.sync = {}; x.sync.lastPull = nowTs(); if (remote.etag) x.sync.etag = remote.etag; }); state = { kind: "on", at: nowTs() }; render(); return; } var remoteRaw = (remote && remote.data) || {};
       var remoteVals = decode(remoteRaw);
       var remoteAt = (remote && remote.atMap) || {};
 
@@ -322,7 +322,7 @@
           x.sync.at = mergedAt;
           x.sync.rev = newRev;
           x.sync.lastPull = nowTs();
-          if (!x.sync.onAt) x.sync.onAt = nowTs();
+          if (!x.sync.onAt) x.sync.onAt = nowTs(); if (remote && remote.etag) x.sync.etag = remote.etag;
         });
         if (needApply) {
           if (document.hidden) {
@@ -389,7 +389,7 @@
   function loop() {
     if (poll) clearInterval(poll);
     poll = setInterval(function () {
-      var gap = document.hidden ? POLL_HIDDEN : POLL_VISIBLE;
+      var gap = document.hidden ? POLL_HIDDEN : (rateLeft >= 0 && rateLeft < 1200 ? 5000 : POLL_VISIBLE);
       if (nowTs() - lastCycle < gap) return;
       lastCycle = nowTs();
       cycle();
