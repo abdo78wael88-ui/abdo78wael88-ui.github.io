@@ -24,7 +24,7 @@
   };
   var POLL_VISIBLE = 5000;
   var POLL_HIDDEN = 45000;
-  var DEBOUNCE = 4000;
+  var DEBOUNCE = 4000; function fixTimers(vals) { var m = vals && vals["ankbot:ank-timers.v2"]; if (!m || typeof m !== "object") return; Object.keys(m).forEach(function (d) { var t = m[d]; if (t && typeof t === "object" && t.stop != null && t.cd) { delete t.cd; } }); }
 
   var busy = false;
   var applying = false;
@@ -117,7 +117,7 @@
     Object.keys(raw || {}).forEach(function (k) { out[k] = parseVal(raw[k]); });
     return out;
   }
-  function encode(vals) {
+  function encode(vals) { fixTimers(vals);
     var out = {};
     Object.keys(vals || {}).forEach(function (k) {
       if (vals[k] === undefined) return;
