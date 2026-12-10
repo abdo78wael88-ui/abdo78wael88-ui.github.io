@@ -235,7 +235,7 @@
           throw e;
         }
         if (!r.ok) {
-          var e2 = new Error("http " + r.status);
+          var e2 = new Error("http " + r.status); e2.retryAfter = (function () { if (r.status !== 403 && r.status !== 429) return 0; var ra = r.headers.get("Retry-After"), raMs = NaN; if (ra) { var raNum = Number(ra); if (!isNaN(raNum)) raMs = raNum * 1000; else { var raDate = Date.parse(ra); if (!isNaN(raDate)) raMs = raDate - nowTs(); } } if (isNaN(raMs) || raMs <= 0) { var rs = Number(r.headers.get("X-RateLimit-Reset")); if (!isNaN(rs) && rs > 0) raMs = Math.max(5000, rs * 1000 - nowTs()); } if (isNaN(raMs) || raMs <= 0) raMs = 45000; return Math.min(Math.max(raMs, 5000), 3600000); })();
           e2.status = r.status;
           throw e2;
         }
@@ -289,7 +289,7 @@
     if (!c || !c.token) { state = { kind: "nokey" }; render(); return; }
     var sc = syncCfg(c);
     if (!sc || !sc.on) { state = { kind: "off" }; render(); return; }
-    if (busy || applying) return;
+    var until = blockedUntil || Number(sc.retryAt) || 0; if (nowTs() < until) { state = { kind: "wait", until: until }; render(); return; } if (busy || applying) return;
     if (pending) { render(); return; }   /* مستنيين ما يتطبقش فوق شغل قديم */
 
     busy = true;
@@ -314,7 +314,7 @@
       var needApply = !eq(mergedRaw, localRaw);
 
       var after = function (newRev) {
-        var willWait = needApply && !document.hidden;
+        clearBlock(); var willWait = needApply && !document.hidden;
         patchCfg(function (x) {
           if (!x.sync) x.sync = {};
           /* لو التطبيق مستني ضغطة، الأساس بيفضل زي ما هو لحد ما يتطبق فعلاً */
@@ -416,8 +416,8 @@
       h += '<div class="ank-bar" style="margin-top:8px"><button type="button" class="ank-btn" data-ank-sync="apply">حدّث الصفحة</button></div>';
       return h;
     }
-    if (state.kind === "err") {
-      h += '<p class="ank-note" style="margin-top:0;color:#ff3d71">' + esc(state.text) + "</p>";
+    if (state.kind === "wait" || state.kind === "err") {
+      if (state.kind === "wait") { var left = Math.max(1, Math.round(((state.until || 0) - nowTs()) / 1000)); h += '<p class="ank-note" style="margin-top:0;color:#ffb300">جيتهاب رفض الطلبات دلوقتي، فالمزامنة واقفة مؤقتًا. هترجع لوحدها بعد حوالي ' + left + ' ثانية، والبيانات اللي عندك زي ما هي.</p>'; } else h += '<p class="ank-note" style="margin-top:0;color:#ff3d71">' + esc(state.text) + "</p>";
     } else {
       h += '<p class="ank-note" style="margin-top:0;color:#00e676">المزامنة شغالة ✓' +
         (sc.lastPull ? " · آخر تحديث: " + esc(stamp(sc.lastPull)) : "") + "</p>";
