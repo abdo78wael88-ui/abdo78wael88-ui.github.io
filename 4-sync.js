@@ -22,7 +22,7 @@
     "ankbot:ank-order-seen.v1": 1,
     "ankbot:ank-order-pending.v1": 1
   };
-  var POLL_VISIBLE = 15000;
+  var POLL_VISIBLE = 5000;
   var POLL_HIDDEN = 45000;
   var DEBOUNCE = 4000;
 
