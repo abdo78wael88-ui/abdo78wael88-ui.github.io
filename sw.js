@@ -7,7 +7,7 @@
    الكاش-أول (cache-first) للأيقونات والصور بس، لأنها مش بتتغير. */
 "use strict";
 
-var VERSION = "ankbot-v1";
+var VERSION = "ankbot-v2";
 
 var CORE = [
   "/",
