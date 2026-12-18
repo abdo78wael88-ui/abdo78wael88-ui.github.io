@@ -595,7 +595,13 @@
       try {
         if (typeof k === "string" && k.indexOf(PFX) === 0) writes.push({ k: k, t: Date.now() });
       } catch (e) {}
-      return origSet.call(this, k, v);
+      var out = origSet.call(this, k, v);
+      /* أول ما اللوحة تكتب التايمرات، نراجعها فورًا: علامة «فتح تايمر لوحده»
+         تتسجل قبل ما alerts.js يجي يصفّر على الجهاز ده */
+      if (k === K_TIMERS && S) {
+        setTimeout(function () { try { step(); } catch (e) {} }, 0);
+      }
+      return out;
     };
   } catch (e) {}
 
@@ -629,7 +635,11 @@
   }
 
   function step() {
-    if (!S) return;
+    if (!S || S.busy) return;
+    S.busy = 1;
+    try { stepBody(); } catch (e) {} finally { S.busy = 0; }
+  }
+  function stepBody() {
     var now = Date.now();
     var timers = readTimers();
     var bills = readBills();
