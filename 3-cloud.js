@@ -172,6 +172,40 @@
     return "النت واقف أو جيتهاب مش رادّ. هجرب لوحده.";
   }
 
+  /* ---------- حماية: النسخة المحلية ما تكتبش فوق نسخة أحدث ----------
+     المقارنة مش بالوقت (ساعة الجهاز بتتلخبط) ولا بعدد السطور بس:
+     بنقارن حالة التايمرات نفسها. أي جهاز بدأ متأخر عندنا وبدري على النت،
+     أو وقفة كانت متسجلة على النت ومش موجودة عندنا، معناها إن اللي عندنا أقدم. */
+  function timersOfDoc(doc) {
+    try {
+      var d = (doc && doc.data) || {};
+      var v = JSON.parse(d["ankbot:ank-timers.v2"] || "{}");
+      return (v && typeof v === "object") ? v : {};
+    } catch (e) { return {}; }
+  }
+  function regressedTimers(localT, remoteT) {
+    var out = [];
+    Object.keys(remoteT || {}).forEach(function (dev) {
+      var r = remoteT[dev], l = (localT || {})[dev];
+      if (!r || typeof r !== "object" || !l || typeof l !== "object") return;  /* مش موجود عندنا = مسح مقصود */
+      var rs = Number(r.start) || 0, ls = Number(l.start) || 0;
+      if (!rs || !ls) return;
+      if (ls < rs) { out.push({ dev: dev, kind: "start" }); return; }
+      if (ls === rs && r.stop !== undefined && l.stop === undefined) out.push({ dev: dev, kind: "stop" });
+    });
+    return out;
+  }
+  function staleReason(localDoc, remoteDoc, c) {
+    if (!remoteDoc) return null;
+    var reg = regressedTimers(timersOfDoc(localDoc), timersOfDoc(remoteDoc));
+    if (reg.length) return { kind: "timers", devs: reg.map(function (x) { return x.dev; }) };
+    var lRows = rowsOf((localDoc && localDoc.data) || {}), rRows = rowsOf((remoteDoc && remoteDoc.data) || {});
+    if (lRows + 3 < rRows) return { kind: "rows", local: lRows, remote: rRows };
+    var lSeq = Number((c && c.seq) || 0), rSeq = Number((remoteDoc && remoteDoc.seq) || 0);
+    if (lSeq > 0 && rSeq > lSeq && remoteDoc.device === (c && c.device)) return { kind: "seq", local: lSeq, remote: rSeq };
+    return null;
+  }
+
   /* ---------- pushing ---------- */
   function buildText(c) {
     var a = window.__ankBackupApi;
@@ -183,7 +217,7 @@
         app: b.app, kind: b.kind, version: b.version,
         exportedAt: b.exportedAt, exportedAtLocal: b.exportedAtLocal,
         counts: b.counts, keys: b.keys,
-        device: c.device, deviceAt: nowTs(),
+        device: c.device, deviceAt: nowTs(), seq: Number(c.seq || 0) + 1,
         data: b.data
       }),
       at: nowTs(),
@@ -226,10 +260,20 @@
           render();
           return;
         }
+        var localDoc = null;
+        try { localDoc = JSON.parse(built.text); } catch (e) { localDoc = null; }
+        var why = (Number(c.allowStaleUntil || 0) > nowTs()) ? null : staleReason(localDoc, r, c);
+        if (why) {
+          busy = false;
+          state = { kind: "stale", why: why, at: r.exportedAt ? Date.parse(r.exportedAt) : 0, rows: rRows };
+          patchCfg(function (x) { x.lastStaleAt = nowTs(); });
+          render();
+          return;
+        }
       }
       var msg = "نسخة تلقائية · " + stamp(built.at);
       return putFile(c, FILE, built.text, remote ? remote.sha : null, msg).then(function () {
-        var cc = patchCfg(function (x) { x.lastOkAt = nowTs(); x.lastErr = ""; });
+        var cc = patchCfg(function (x) { x.lastOkAt = nowTs(); x.lastErr = ""; x.seq = Number(x.seq || 0) + 1; delete x.allowStaleUntil; });
         busy = false;
         state = { kind: "ok", at: cc.lastOkAt };
         render();
@@ -299,6 +343,7 @@
   function doRestore() {
     if (!preview) return;
     quietUntil = nowTs() + 20000;
+    patchCfg(function (x) { x.allowStaleUntil = nowTs() + 10 * 60 * 1000; });
     var ok = window.__ankBackupApi.apply(preview.data);
     if (ok) {
       state = { kind: "ok", at: 0, note: "تم الرجوع للنسخة. الصفحة هتعيد التحميل." };
@@ -326,6 +371,14 @@
       var bAt = state.at ? " · " + esc(stamp(state.at)) : "";
       return '<p class="ank-note" style="margin-top:0;color:#ffb300">الجهاز ده مفيهوش بيانات، وفي نسخة على النت فيها ' +
         state.rows + " سطر" + bAt + '. مش هكتب فوقها. اضغط «رجّع من النت» لو عايز ترجّعها.</p>';
+    }
+    if (state.kind === "stale") {
+      var w = state.why || {};
+      var devTxt = (w.kind === "timers" && w.devs && w.devs.length) ? (" (أجهزة " + w.devs.join(" و ") + ")") : "";
+      return '<p class="ank-note" style="margin-top:0;color:#ff3d71">النسخة اللي على جهازك أقدم من اللي على النت' +
+        devTxt + '، فمش هرفعها عشان ما أضيعش شغل أحدث. النسخة اللي على النت من ' +
+        (state.at ? esc(stamp(state.at)) : "وقت مش معروف") + " · " + state.rows +
+        ' سطر. لو عايز ترجع للنسخة اللي على النت اضغط «رجّع من النت»، ولو مش فاهم حاجة كلمني.</p>';
     }
     if (state.kind === "other") {
       return '<p class="ank-note" style="margin-top:0;color:#ffb300">في نسخة أحدث من جهاز تاني على النت (' +
@@ -551,6 +604,7 @@
   if (readHash()) { /* اللينك شغّل النسخ */ }
   fill();
 
+  window.__ankCloudGuard = { regressedTimers: regressedTimers, staleReason: staleReason, timersOfDoc: timersOfDoc };
   window.__ankCloudApi = {
     push: pushNow,
     restore: restoreFromCloud,
