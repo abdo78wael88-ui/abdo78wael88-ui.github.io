@@ -91,6 +91,12 @@
    2) زرار «آخر العمليات» جنب «نسخة احتياطية» بيفتح سجل آخر ٣٠ عملية
       (بدأ / وقف / خلص الوقت / فاتورة / نقل / اتحذف / تحذير).
 
+   3) مع كل تحذير: الجهاز بدأ الساعة كام، قعد قد إيه لحد لحظة المشكلة،
+      والمفروض يدفع كام بسعر ساعة الجهاز (تحت/فوق × فردي/زوجي من إعدادات
+      اللوحة نفسها). لو الجلسة عدّت على تغيير نوع (فردي/زوجي) بيتحسب
+      بالجزئين زي ما اللوحة بتعمل في الفواتير، وبنفس طريقة التقريب
+      (بالدقيقة / نص ساعة / ساعة) وبنفس المشروبات والخصم.
+
    السجل والعلامة محفوظين في ankbot:ank-watch.v1 مع باقي بيانات اللوحة،
    فبيفضلوا بعد إعادة فتح الصفحة وبيدخلوا في النسخة الاحتياطية. */
 (function () {
@@ -102,6 +108,13 @@
   var K_TIMERS = PFX + "ank-timers.v2";
   var K_LOG = PFX + "ank-log.v2";
   var K_WATCH = PFX + "ank-watch.v1";
+  var K_RATES = PFX + "ank-rates.v2";
+  var K_ROUND = PFX + "ank-round.v2";
+  var K_ORDERS = PFX + "ank-orders.v2";
+  var K_PRICES = PFX + "ank-prices.v2";
+  var K_EXTRA = PFX + "ank-extra.v2";
+  var K_DISC = PFX + "ank-disc.v1";
+  var K_FIX = PFX + "ank-fixed.v1";
 
   var MAX_OPS = 30;
   var TICK = 1000;
@@ -161,14 +174,114 @@
   }
   function devName(d) { return "جهاز " + d; }
   function num(v) { var n = Number(v); return isFinite(n) ? n : 0; }
+  function okNum(v) { return v !== undefined && v !== null && v !== "" && isFinite(Number(v)) && Number(v) >= 0; }
+  function dur(ms) {
+    var n = Math.max(0, Math.floor(num(ms) / 1000)), h = Math.floor(n / 3600), mi = Math.floor(n % 3600 / 60);
+    return h + ":" + two(mi);
+  }
+
+  /* ---------- الفلوس: نفس حساب اللوحة ---------- */
+  var DEF_RATE = { down: { single: 20, double: 30 }, up: { single: 40, double: 50 } };
+  var DEF_DRINK = [{ name: "قهوه", price: 15 }, { name: "شاي", price: 15 }, { name: "نسكافيه", price: 20 },
+    { name: "المانجه", price: 40 }, { name: "فروله", price: 40 }, { name: "جوافه", price: 40 },
+    { name: "هوت شوكليت", price: 35 }];
+  var LAB_MODE = { single: "فردي", double: "زوجي" };
+  var LAB_FLOOR = { down: "تحت", up: "فوق" };
+
+  function floorOf(dev) { return num(dev) <= 4 ? "down" : "up"; }
+  function rateOf(fl, mode) {
+    var v = readJSON(K_RATES, {})[fl + mode];
+    return okNum(v) ? Number(v) : DEF_RATE[fl][mode];
+  }
+  function drinkPrice(name) {
+    var pr = readJSON(K_PRICES, {}), ex = readJSON(K_EXTRA, []);
+    if (okNum(pr[name])) return Number(pr[name]);
+    for (var i = 0; i < ex.length; i++) if (ex[i] && ex[i].name === name && okNum(ex[i].price)) return Number(ex[i].price);
+    for (var j = 0; j < DEF_DRINK.length; j++) if (DEF_DRINK[j].name === name) return DEF_DRINK[j].price;
+    return 0;
+  }
+  function drinksOf(dev) {
+    var o = readJSON(K_ORDERS, {})[String(dev)] || {}, sum = 0;
+    Object.keys(o).forEach(function (n) { sum += num(o[n]) * drinkPrice(n); });
+    return sum;
+  }
+  function roundMin(mins) {
+    var r = readJSON(K_ROUND, "minute");
+    if (r === "hour") return Math.ceil(mins / 60) * 60;
+    if (r === "half") return Math.ceil(mins / 30) * 30;
+    return mins;
+  }
+  /* نفس Ur() في اللوحة: الأجزاء المحفوظة + الجزء الشغال لحد اللحظة */
+  function segmentsOf(dev, e, upTo) {
+    if (!e) return [];
+    var out = [];
+    (e.segs || []).forEach(function (sg) {
+      if (sg) out.push({ mode: sg.mode || "single", floor: sg.floor || "", from: num(sg.from), to: num(sg.to) });
+    });
+    var from = e.segStart === undefined || e.segStart === null ? num(e.start) : num(e.segStart);
+    var to = e.stop === undefined || e.stop === null ? (e.cdEnd ? num(e.cdEnd) : num(upTo)) : num(e.stop);
+    out.push({ mode: e.mode || "single", floor: e.floor || "", from: from, to: to });
+    return out.filter(function (sg) { return num(sg.to) > num(sg.from); });
+  }
+  /* نفس Do()/jt()/tt() في اللوحة */
+  function moneyOf(dev, e, upTo) {
+    if (!e || !num(e.start)) return null;
+    var parts = [], time = 0;
+    segmentsOf(dev, e, upTo).forEach(function (sg) {
+      var mins = (num(sg.to) - num(sg.from)) / 60000;
+      var billed = roundMin(mins);
+      var fl = sg.floor || floorOf(dev);
+      var rate = rateOf(fl, sg.mode);
+      var amount = Math.round(rate * billed / 60);
+      time += amount;
+      parts.push({ mode: sg.mode, floor: fl, mins: mins, billed: billed, rate: rate, amount: amount });
+    });
+    var drinks = drinksOf(dev);
+    var fix = readJSON(K_FIX, {})[String(dev)];
+    var disc = num(readJSON(K_DISC, {})[String(dev)]);
+    var total = okNum(fix) ? Number(fix) : Math.max(0, time + drinks - disc);
+    var end = e.stop === undefined || e.stop === null ? num(upTo) : num(e.stop);
+    return {
+      start: num(e.start), end: end, ms: Math.max(0, end - num(e.start)),
+      time: time, drinks: drinks, disc: disc, total: total, parts: parts
+    };
+  }
+  function moneyLine(m) {
+    if (!m) return "";
+    if (m.paid !== undefined && m.paid !== null) {
+      return "بدأ " + hhmm(m.start) + " · قعد " + dur(m.ms) + " · المفروض يدفع 0 ج (فاتورته اتقفلت بـ" + m.paid + " ج، التايمر القديم ده مش مستحق)";
+    }
+    var t = "بدأ " + hhmm(m.start) + " · قعد " + dur(m.ms) + " · المفروض يدفع " + m.total + " ج";
+    if (m.parts.length > 1) {
+      t += " (" + m.parts.map(function (p) {
+        return LAB_MODE[p.mode] + " " + dur(p.billed * 60000) + " = " + p.amount + " ج";
+      }).join(" + ") + ")";
+    } else if (m.parts.length === 1) {
+      t += " (" + LAB_FLOOR[m.parts[0].floor] + " " + LAB_MODE[m.parts[0].mode] + " " + m.parts[0].rate + " ج/ساعة)";
+    }
+    if (m.drinks) t += " · المشروبات " + m.drinks + " ج";
+    if (m.old) t += " · تايمر قديم، اتأكد قبل ما تحاسب";
+    return t;
+  }
 
   function snapOf(entry) {
     if (!entry || typeof entry !== "object") return null;
-    return {
+    var o = {
       start: num(entry.start),
       stop: entry.stop === undefined || entry.stop === null ? null : num(entry.stop),
-      cdEnd: entry.cd ? num(entry.cd.end) : 0
+      cdEnd: entry.cd ? num(entry.cd.end) : 0,
+      mode: entry.mode || "single",
+      floor: entry.floor || "",
+      segStart: entry.segStart === undefined || entry.segStart === null ? null : num(entry.segStart),
+      segs: []
     };
+    if (Array.isArray(entry.segs)) {
+      entry.segs.forEach(function (sg) {
+        if (!sg) return;
+        o.segs.push({ mode: sg.mode || "single", floor: sg.floor || "", from: num(sg.from), to: num(sg.to) });
+      });
+    }
+    return o;
   }
   function isRunning(s, now) {
     if (!s) return false;
@@ -178,22 +291,25 @@
   }
 
   /* ---------- السجل ---------- */
-  function addOp(kind, dev, val) {
+  function addOp(kind, dev, val, money) {
     var op = { t: Date.now(), k: kind, d: String(dev || "") };
     if (val !== undefined && val !== null) op.v = val;
+    if (money) op.m = money;
     S.ops.push(op);
     if (S.ops.length > MAX_OPS) S.ops = S.ops.slice(S.ops.length - MAX_OPS);
     if (overlayEl) renderOverlay();
   }
 
   /* ---------- التحذير ---------- */
-  function warn(text, dev) {
+  function warn(text, dev, money) {
     var t = Date.now();
     S.warn = S.warn || { t: 0, items: [] };
     S.warn.t = t;
-    S.warn.items.push({ t: t, d: String(dev || ""), text: text });
-    if (S.warn.items.length > 6) S.warn.items = S.warn.items.slice(-6);
-    addOp("warn", dev, text);
+    var item = { t: t, d: String(dev || ""), text: text };
+    if (money) item.m = money;
+    S.warn.items.push(item);
+    if (S.warn.items.length > 8) S.warn.items = S.warn.items.slice(-8);
+    addOp("warn", dev, text, money);
     paintBar();
   }
   function activeWarnings() {
@@ -220,16 +336,47 @@
     }
     if (barEl.parentNode !== host) host.appendChild(barEl);
 
-    var shown = items.slice(-3);
-    var txt = shown.map(function (w) {
-      return "• " + w.text + (w.t ? " (" + hhmm(w.t) + ")" : "");
-    }).join("\n");
-    if (items.length > shown.length) txt += "\n• و" + (items.length - shown.length) + " كمان في آخر العمليات";
+    var shown = items.slice(-6);
     barEl.innerHTML = "";
-    var span = document.createElement("span");
-    span.style.cssText = "flex:1 1 260px;white-space:pre-line";
-    span.textContent = "⚠️ تغيير غير طبيعي في التايمرات\n" + txt;
-    barEl.appendChild(span);
+
+    var box = document.createElement("div");
+    box.style.cssText = "flex:1 1 100%;min-width:0";
+
+    var head = document.createElement("div");
+    head.style.cssText = "font:800 15px/1.5 system-ui,-apple-system,Segoe UI,Arial";
+    head.textContent = "⚠️ تغيير غير طبيعي في التايمرات";
+    box.appendChild(head);
+
+    var sub = document.createElement("div");
+    sub.style.cssText = "font:400 12px/1.6 system-ui,-apple-system,Segoe UI,Arial;opacity:.85;margin:2px 0 2px";
+    sub.textContent = "لكل جهاز: بدأ الساعة كام · قعد قد إيه لحد لحظة المشكلة · والمفروض يدفع كام";
+    box.appendChild(sub);
+
+    shown.forEach(function (w) {
+      var row = document.createElement("div");
+      row.style.cssText = "background:rgba(0,0,0,.20);border-radius:9px;padding:6px 9px;margin-top:6px";
+      var l1 = document.createElement("div");
+      l1.style.cssText = "font:700 13.5px/1.65 system-ui,-apple-system,Segoe UI,Arial";
+      l1.textContent = "• " + w.text + (w.t ? " (" + hhmm(w.t) + ")" : "");
+      row.appendChild(l1);
+      var ml = moneyLine(w.m);
+      if (ml) {
+        var l2 = document.createElement("div");
+        l2.style.cssText = "font:800 14px/1.75 system-ui,-apple-system,Segoe UI,Arial;color:#ffe08a";
+        l2.textContent = ml;
+        row.appendChild(l2);
+      }
+      box.appendChild(row);
+    });
+
+    if (items.length > shown.length) {
+      var more = document.createElement("div");
+      more.style.cssText = "font:600 12.5px/1.6 system-ui,-apple-system,Segoe UI,Arial;opacity:.9;margin-top:4px";
+      more.textContent = "و" + (items.length - shown.length) + " كمان في آخر العمليات";
+      box.appendChild(more);
+    }
+
+    barEl.appendChild(box);
 
     var b1 = document.createElement("button");
     b1.type = "button";
@@ -274,7 +421,7 @@
   };
   function opLine(op) {
     var lab = LABEL[op.k] || op.k;
-    if (op.k === "warn") return { time: dayHhmm(op.t), text: op.v || lab, warn: true };
+    if (op.k === "warn") return { time: dayHhmm(op.t), text: op.v || lab, warn: true, money: moneyLine(op.m) };
     var extra = "";
     if (op.k === "bill") extra = " · " + num(op.v) + " ج";
     return { time: dayHhmm(op.t), text: lab + (op.d ? " · " + devName(op.d) : "") + extra, warn: false };
@@ -296,7 +443,9 @@
         var l = opLine(op);
         h += '<div class="ank-tl"' + (l.warn ? ' style="border-color:#ff3d71"' : "") + '>' +
           '<span><strong>' + esc(l.time) + '</strong></span>' +
-          '<span style="flex:1;text-align:right;color:' + (l.warn ? "#ff8fa8" : "#cfe0f5") + '">' + esc(l.text) + '</span></div>';
+          '<span style="flex:1;text-align:right;color:' + (l.warn ? "#ff8fa8" : "#cfe0f5") + '">' + esc(l.text) +
+          (l.money ? '<br><span style="color:#ffd166;font-weight:700">' + esc(l.money) + '</span>' : '') +
+          '</span></div>';
       });
     }
     h += '</div></div>';
@@ -361,6 +510,16 @@
     return hit;
   }
 
+  function lastBill(dev) {
+    var b = readBills(), hit = null;
+    for (var i = 0; i < b.length; i++) {
+      var e = b[i];
+      if (!e || String(e.dev) !== String(dev)) continue;
+      if (!hit || num(e.at) > num(hit.at)) hit = e;
+    }
+    return hit;
+  }
+
   function step() {
     if (!S) return;
     var now = Date.now();
@@ -416,7 +575,7 @@
         } else if (billFor(d, p.start)) {
           /* اتحاسب: طبيعي */
         } else if (isRunning(p, now)) {
-          warn(devName(d) + " كان شغال من " + hhmm(p.start) + " واختفى من غير فاتورة", d);
+          warn(devName(d) + " كان شغال من " + hhmm(p.start) + " واختفى من غير فاتورة", d, moneyOf(d, p, now));
         } else {
           addOp("del", d, "من غير فاتورة");
         }
@@ -426,11 +585,11 @@
       /* جهاز موجود قبل وبعد */
       if (p && c) {
         if (c.start && p.start && c.start < p.start - BACK_TOL) {
-          warn(devName(d) + " وقته رجع لورا: كان بدأ " + hhmm(p.start) + "، بقى بدأ " + hhmm(c.start), d);
+          warn(devName(d) + " وقته رجع لورا: كان بدأ " + hhmm(p.start) + "، بقى بدأ " + hhmm(c.start), d, moneyOf(d, p, now));
           return;
         }
         if (p.stop !== null && c.stop === null && c.start === p.start) {
-          warn(devName(d) + " رجع شغال بعد ما كان واقف من " + hhmm(p.stop), d);
+          warn(devName(d) + " رجع شغال بعد ما كان واقف من " + hhmm(p.stop), d, moneyOf(d, p, now));
           return;
         }
         if (p.stop === null && c.stop !== null) {
@@ -454,7 +613,12 @@
         });
         if (fromMove) { addOp("move", d, "من جهاز تاني"); return; }
         if (c.start && c.start < now - OLD_START) {
-          warn(devName(d) + " ظهر بتايمر قديم بدأ " + hhmm(c.start) + " (مش من دلوقتي)", d);
+          var pm = moneyOf(d, c, now), pb = lastBill(d);
+          if (pm) {
+            if (pb && num(pb.at) >= num(c.start)) pm.paid = num(pb.total);
+            else pm.old = 1;
+          }
+          warn(devName(d) + " ظهر بتايمر قديم بدأ " + hhmm(c.start) + " (مش من دلوقتي)", d, pm);
           return;
         }
         addOp("start", d, "");
@@ -468,7 +632,7 @@
       if (billFor(d, p.start)) { delete S.pend[d]; return; }
       if (!cur[d]) { delete S.pend[d]; return; }
       if (now - p.at > STOP_GRACE) {
-        warn(devName(d) + " اتوقف الساعة " + hhmm(p.at) + " ومجتش فاتورته لحد دلوقتي", d);
+        warn(devName(d) + " اتوقف الساعة " + hhmm(p.at) + " ومجتش فاتورته لحد دلوقتي", d, moneyOf(d, cur[d], now));
         delete S.pend[d];
       }
     });
