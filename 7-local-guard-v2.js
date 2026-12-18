@@ -97,6 +97,12 @@
       بالجزئين زي ما اللوحة بتعمل في الفواتير، وبنفس طريقة التقريب
       (بالدقيقة / نص ساعة / ساعة) وبنفس المشروبات والخصم.
 
+   4) الجهاز اللي «فتح تايمر لوحده» (مفيش حد بدأه دلوقتي: ظهر بتايمر قديم،
+      أو رجع شغال لوحده، أو وقته رجع لورا، أو ظهر بعد استرجاع نسخة) بيتعلّم
+      في الشريط بسطر «PSx فتح تايمر لوحده — اقفلو» ويفضل لحد ما يتقفل،
+      والتنبيه الصوتي (alerts.js) مبيرنش عليه زي ما بيرن على جهاز زبون شغال.
+      العلامة محفوظة في ankbot:ank-phantom.v1 عشان alerts.js يقراها.
+
    السجل والعلامة محفوظين في ankbot:ank-watch.v1 مع باقي بيانات اللوحة،
    فبيفضلوا بعد إعادة فتح الصفحة وبيدخلوا في النسخة الاحتياطية. */
 (function () {
@@ -123,11 +129,20 @@
   var OLD_START = 2 * 60 * 1000;       /* تايمر ظهر وبدأه أقدم من كده = قديم */
   var BULK_WINDOW = 700;               /* كتابة كذا مفتاح مرة واحدة = استرجاع نسخة */
   var BULK_KEYS = 4;
+  var K_PHANTOM = PFX + "ank-phantom.v1";  /* أجهزة فتحت تايمر لوحدها (مش زبون) */
+  var TAP_WIN = 3000;                  /* لمسة على اللوحة حوالين وقت البدء = بدأها حد */
+  var SELF_GRACE = 8000;               /* تايمر بدأ من أقل من كده: لسه بدأ، مش بنحكم */
 
   var S = null;
   var barEl = null;
   var overlayEl = null;
   var writes = [];                     /* لمراقبة الكتابة الجماعية (استرجاع نسخة) */
+  var lastUser = 0;                    /* آخر لمسة/كليك/كتابة على اللوحة */
+
+  /* أي لمسة من صاحب المحل بتتسجل: البدء الحقيقي بيجي بعد لمسة على طول */
+  ["pointerdown", "touchstart", "mousedown", "keydown", "click"].forEach(function (ev) {
+    try { document.addEventListener(ev, function () { lastUser = Date.now(); }, true); } catch (e) {}
+  });
 
   /* ---------- قراءة ---------- */
   function readJSON(k, d) {
@@ -317,11 +332,56 @@
     return S.warn.items.filter(function (w) { return w.t > (S.dismissed || 0); });
   }
 
+  /* ---------- أجهزة فتحت تايمر لوحدها ---------- */
+  function readPhantom() {
+    var v = readJSON(K_PHANTOM, {});
+    return (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+  }
+  function writePhantom(m) {
+    try { localStorage.setItem(K_PHANTOM, JSON.stringify(m || {})); } catch (e) {}
+  }
+  /* تايمر شغال بدأ من غير لمسة على اللوحة = فتح لوحده */
+  function selfStarted(e) {
+    if (!e) return false;
+    var st = num(e.start), now = Date.now();
+    if (!st) return false;
+    if (now - st < SELF_GRACE) return false;
+    if (lastUser && Math.abs(lastUser - st) <= TAP_WIN) return false;
+    return true;
+  }
+  function flagPhantom(dev, e, why) {
+    if (!e || !num(e.start)) return;
+    var ph = readPhantom(), d = String(dev), st = num(e.start);
+    if (ph[d] && num(ph[d].start) === st) return;
+    ph[d] = { start: st, at: Date.now(), why: why || "" };
+    writePhantom(ph);
+    addOp("phantom", d, why || "فتح تايمر لوحده");
+    paintBar();
+  }
+  function clearPhantom(dev) {
+    var ph = readPhantom(), d = String(dev);
+    if (!ph[d]) return false;
+    delete ph[d];
+    writePhantom(ph);
+    paintBar();
+    return true;
+  }
+  function prunePhantom(timers, now) {
+    var ph = readPhantom(), changed = false;
+    Object.keys(ph).forEach(function (d) {
+      var e = timers[d];
+      if (!e || !isRunning(snapOf(e), now) || num(e.start) !== num(ph[d].start)) { delete ph[d]; changed = true; }
+    });
+    if (changed) writePhantom(ph);
+    return changed;
+  }
+
   /* ---------- الشريط الأحمر ---------- */
   function paintBar() {
     var items = activeWarnings();
+    var ph = readPhantom(), phKeys = Object.keys(ph);
     var host = document.querySelector("header.ank-head") || document.querySelector(".ank-wrap") || document.body;
-    if (!items.length) {
+    if (!items.length && !phKeys.length) {
       if (barEl && barEl.parentNode) barEl.parentNode.removeChild(barEl);
       barEl = null;
       return;
@@ -376,6 +436,50 @@
       box.appendChild(more);
     }
 
+    if (phKeys.length) {
+      var phBox = document.createElement("div");
+      phBox.style.cssText = "flex:1 1 100%;min-width:0;background:rgba(255,209,102,.14);" +
+        "border:1.5px solid #ffd166;border-radius:10px;padding:8px 10px;margin-top:8px";
+      var phHead = document.createElement("div");
+      phHead.style.cssText = "font:800 14px/1.6 system-ui,-apple-system,Segoe UI,Arial;color:#ffe08a";
+      phHead.textContent = "أجهزة فتحت تايمر لوحدها (مش زبون) — اقفلوها";
+      phBox.appendChild(phHead);
+      var timersNow = readTimers();
+      phKeys.sort(function (a, b) { return num(a) - num(b); }).forEach(function (d) {
+        var e = timersNow[d];
+        var row = document.createElement("div");
+        row.style.cssText = "background:rgba(0,0,0,.22);border-radius:8px;padding:6px 8px;margin-top:6px;" +
+          "display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap";
+        var col = document.createElement("div");
+        col.style.cssText = "flex:1 1 60%;min-width:0";
+        var l1 = document.createElement("div");
+        l1.style.cssText = "font:800 13.5px/1.7 system-ui,-apple-system,Segoe UI,Arial;color:#fff";
+        l1.textContent = "PS" + d + " فتح تايمر لوحده — اقفلو";
+        col.appendChild(l1);
+        var ml = e ? moneyLine(moneyOf(d, e, Date.now())) : "";
+        if (ml) {
+          var l2 = document.createElement("div");
+          l2.style.cssText = "font:700 13px/1.7 system-ui,-apple-system,Segoe UI,Arial;color:#ffe08a";
+          l2.textContent = ml;
+          col.appendChild(l2);
+        }
+        var hint = document.createElement("div");
+        hint.style.cssText = "font:400 12px/1.6 system-ui,-apple-system,Segoe UI,Arial;opacity:.85";
+        hint.textContent = "اقفله من اللوحة: دوس على الجهاز ← «وقّف الوقت» ← ولو محصلش لعب دوس «دوست بالغلط».";
+        col.appendChild(hint);
+        row.appendChild(col);
+        var off = document.createElement("button");
+        off.type = "button";
+        off.textContent = "شيل العلامة";
+        off.style.cssText = "background:rgba(0,0,0,.25);color:#fff;border:1px solid rgba(255,255,255,.5);" +
+          "border-radius:8px;padding:5px 9px;font:700 12px system-ui;cursor:pointer";
+        off.onclick = function () { clearPhantom(d); };
+        row.appendChild(off);
+        phBox.appendChild(row);
+      });
+      box.appendChild(phBox);
+    }
+
     barEl.appendChild(box);
 
     var b1 = document.createElement("button");
@@ -417,11 +521,15 @@
   /* ---------- شاشة السجل ---------- */
   var LABEL = {
     start: "بدأ", stop: "وقف", end: "خلص الوقت", bill: "فاتورة",
-    move: "نقل", del: "اتشال", warn: "تحذير", restore: "استرجاع نسخة", init: "بداية المراقبة"
+    move: "نقل", del: "اتشال", warn: "تحذير", restore: "استرجاع نسخة", init: "بداية المراقبة",
+    phantom: "فتح تايمر لوحده — اقفلو"
   };
   function opLine(op) {
     var lab = LABEL[op.k] || op.k;
     if (op.k === "warn") return { time: dayHhmm(op.t), text: op.v || lab, warn: true, money: moneyLine(op.m) };
+    if (op.k === "phantom") {
+      return { time: dayHhmm(op.t), text: lab + " · " + devName(op.d) + (op.v ? " (" + op.v + ")" : ""), warn: true, money: "" };
+    }
     var extra = "";
     if (op.k === "bill") extra = " · " + num(op.v) + " ج";
     return { time: dayHhmm(op.t), text: lab + (op.d ? " · " + devName(op.d) : "") + extra, warn: false };
@@ -546,10 +654,14 @@
     Object.keys(timers).forEach(function (d) { cur[d] = snapOf(timers[d]); });
 
     if (bulk) {
-      /* استرجاع نسخة أو كتابة جماعية: نعيد الأساس من غير تحذير */
+      /* استرجاع نسخة أو كتابة جماعية: نعيد الأساس من غير تحذير،
+         بس أي جهاز ظهر شغال بعد الاسترجاع ومش بدأ من لمسة = فتح تايمر لوحده */
       S.seen = cur;
       S.pend = {};
       addOp("restore", "", "");
+      Object.keys(cur).forEach(function (d) {
+        if (isRunning(cur[d], now) && selfStarted(cur[d])) flagPhantom(d, cur[d], "ظهر بعد استرجاع نسخة");
+      });
       save();
       paintBar();
       return;
@@ -585,10 +697,18 @@
       /* جهاز موجود قبل وبعد */
       if (p && c) {
         if (c.start && p.start && c.start < p.start - BACK_TOL) {
+          if (isRunning(c, now) && selfStarted(c)) {
+            flagPhantom(d, c, "وقته رجع لورا لوحده: كان بدأ " + hhmm(p.start) + "، بقى بدأ " + hhmm(c.start));
+            return;
+          }
           warn(devName(d) + " وقته رجع لورا: كان بدأ " + hhmm(p.start) + "، بقى بدأ " + hhmm(c.start), d, moneyOf(d, p, now));
           return;
         }
         if (p.stop !== null && c.stop === null && c.start === p.start) {
+          if (selfStarted(c)) {
+            flagPhantom(d, c, "رجع شغال لوحده بعد ما كان واقف " + hhmm(p.stop));
+            return;
+          }
           warn(devName(d) + " رجع شغال بعد ما كان واقف من " + hhmm(p.stop), d, moneyOf(d, p, now));
           return;
         }
@@ -613,12 +733,20 @@
         });
         if (fromMove) { addOp("move", d, "من جهاز تاني"); return; }
         if (c.start && c.start < now - OLD_START) {
+          if (isRunning(c, now) && selfStarted(c)) {
+            flagPhantom(d, c, "ظهر بتايمر قديم بدأ " + hhmm(c.start) + " (مش من دلوقتي)");
+            return;
+          }
           var pm = moneyOf(d, c, now), pb = lastBill(d);
           if (pm) {
             if (pb && num(pb.at) >= num(c.start)) pm.paid = num(pb.total);
             else pm.old = 1;
           }
           warn(devName(d) + " ظهر بتايمر قديم بدأ " + hhmm(c.start) + " (مش من دلوقتي)", d, pm);
+          return;
+        }
+        if (isRunning(c, now) && selfStarted(c)) {
+          flagPhantom(d, c, "بدأ من غير ما حد يلمس اللوحة");
           return;
         }
         addOp("start", d, "");
@@ -636,6 +764,8 @@
         delete S.pend[d];
       }
     });
+
+    prunePhantom(timers, now);
 
     S.seen = cur;
     save();
@@ -655,6 +785,7 @@
       addOp("init", "", "");
       save();
     }
+    try { prunePhantom(readTimers(), Date.now()); } catch (e) {}
     paintBar();
     injectButton();
     setInterval(step, TICK);
@@ -685,6 +816,36 @@
       openOverlay();
     }, true);
   }
+
+  /* ---------- كتم تنبيه «خلص الوقت» بتاع اللوحة لو اللي خلص كله أجهزة مفتوحة لوحدها ---------- */
+  function phantomOnlyDone() {
+    try {
+      var ph = readPhantom(), keys = Object.keys(ph);
+      if (!keys.length) return false;
+      var nodes = document.querySelectorAll("div");
+      for (var i = 0; i < nodes.length; i++) {
+        var txt = (nodes[i].textContent || "").trim();
+        if (txt.indexOf("خلص الوقت") !== 0) continue;
+        var devs = [], m, re = /جهاز\s+(\d+)/g;
+        while ((m = re.exec(txt))) devs.push(m[1]);
+        if (!devs.length) continue;
+        for (var j = 0; j < devs.length; j++) if (!ph[devs[j]]) return false;
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+  try {
+    var ACx = window.AudioContext || window.webkitAudioContext;
+    if (ACx && ACx.prototype && ACx.prototype.createOscillator) {
+      var origOsc = ACx.prototype.createOscillator;
+      ACx.prototype.createOscillator = function () {
+        var o = origOsc.apply(this, arguments);
+        try { if (phantomOnlyDone()) o.connect = function () { return this; }; } catch (e) {}
+        return o;
+      };
+    }
+  } catch (e) {}
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();

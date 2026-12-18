@@ -9,6 +9,7 @@
 
   var PFX = "ankbot:";
   var K_TIMERS = "ank-timers.v2";
+  var K_PHANTOM = "ank-phantom.v1";   /* أجهزة فتحت تايمر لوحدها (من 7-local-guard) */
   var K_CFG = "ank-alerts.v1";
   var K_ST = "ank-alert-state.v1";
 
@@ -258,6 +259,18 @@
     return m;
   }
 
+  /* جهاز فتح تايمر لوحده (مش زبون): مفيش صفارة قبل الوقت ولا إعلان إنه شغال */
+  function phantomSet() {
+    try {
+      var v = readJSON(K_PHANTOM, {});
+      return (v && typeof v === "object" && !Array.isArray(v)) ? v : {};
+    } catch (e) { return {}; }
+  }
+  function isPhantom(ph, n) {
+    var t = readJSON(K_TIMERS, {}), e = t[String(n)], r = ph && ph[String(n)];
+    return !!(r && e && Number(r.start) === Number(e.start));
+  }
+
   function fmtLeft(ms) {
     if (ms < 60000) {
       var sec = Math.max(0, Math.round(ms / 1000));
@@ -273,9 +286,10 @@
   function checkWarn(now) {
     var c = cfg(), mins = Number(c.warnMin) || 0;
     if (mins <= 0) { hideBanner("warn"); return; }
-    var run = runningMap(), s = st(), hit = [], changed = false, n, key;
+    var run = runningMap(), ph = phantomSet(), s = st(), hit = [], changed = false, n, key;
     for (n in run) {
       if (!Object.prototype.hasOwnProperty.call(run, n)) continue;
+      if (isPhantom(ph, n)) continue;                 /* مفتوح لوحده: مفيش صوت */
       if (run[n] - now > mins * 60000) continue;
       key = n + "@" + run[n];
       if (s.warned[key]) continue;
@@ -370,9 +384,9 @@
   }
 
   function panelHTML() {
-    var c = cfg(), run = runningMap(), now = Date.now();
+    var c = cfg(), run = runningMap(), now = Date.now(), ph = phantomSet();
     var devs = Object.keys(run).map(function (n) {
-      return "PS" + n + " (" + fmtLeft(run[n] - now) + ")";
+      return "PS" + n + " (" + fmtLeft(run[n] - now) + (isPhantom(ph, n) ? " · مفتوح لوحده" : "") + ")";
     }).join(" · ");
     var h = '<div class="ank-wrap" style="max-width:560px;margin:0 auto;padding:18px 14px 44px;box-sizing:border-box">';
     h += '<h2 class="ank-h">التنبيهات</h2>';
@@ -457,8 +471,10 @@
   function panelLive() {
     var el = document.getElementById("ank-al-live");
     if (!el) return;
-    var run = runningMap(), now = Date.now();
-    var devs = Object.keys(run).map(function (n) { return "PS" + n + " (" + fmtLeft(run[n] - now) + ")"; }).join(" · ");
+    var run = runningMap(), now = Date.now(), ph = phantomSet();
+    var devs = Object.keys(run).map(function (n) {
+      return "PS" + n + " (" + fmtLeft(run[n] - now) + (isPhantom(ph, n) ? " · مفتوح لوحده" : "") + ")";
+    }).join(" · ");
     el.textContent = devs ? "الأجهزة الشغالة دلوقتي: " + devs : "مفيش أجهزة شغالة دلوقتي.";
   }
   function startPanelLive() {
