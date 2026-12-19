@@ -13,7 +13,7 @@
   if (window.__ankLiveStatus) return;
   window.__ankLiveStatus = 1;
 
-  var TOPIC = "https://ntfy.sh/ankbot-orders-7h3k9m2q4xz8"; /* نفس قناة الطلبات */
+  var TOPIC = "https://ntfy.envs.net/ankbot-orders-7h3k9m2q4xz8"; /* نفس قناة الطلبات */
   var STALE_MS = 15 * 60 * 1000;
   var K_MARK = "ankbot:ank-status-mark.v1";
   var BACKOFF = [2000, 5000, 10000, 20000, 30000];

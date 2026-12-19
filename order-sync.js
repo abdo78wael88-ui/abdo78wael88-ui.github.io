@@ -11,8 +11,8 @@
 
   var CFG = {
     /* الطابور — نفس الاسم اللي في order.html */
-    QUEUE: "https://ntfy.sh/ankbot-orders-7h3k9m2q4xz8",
-    POLL_MS: 5000,
+    QUEUE: "https://ntfy.envs.net/ankbot-orders-7h3k9m2q4xz8",
+    POLL_MS: 15000,   /* كل ١٥ ثانية بدل ٥: سيرفر القناة بيسمح بـ ٦٠ طلب في ٥ دقايق للجهاز الواحد */
     /* طلب أقدم من كده بيظهر بس مش بيتضاف لوحده */
     FRESH_MS: 20 * 60 * 1000,
     /* طلب أقدم من كده بيترمي خالص (ساعة ونص) */
