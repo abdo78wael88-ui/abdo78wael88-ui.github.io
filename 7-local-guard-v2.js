@@ -30,11 +30,21 @@
   }
   stripSync();
   removeSyncBox();
-  setInterval(function () { stripSync(); removeSyncBox(); }, 4000);
+  setInterval(function () { stripSync(); removeSyncBox(); clearGuardBars(); }, 4000);
 
   /* ---------- 2) أكتر من نافذة مفتوحة ---------- */
   var myId = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   var bar = null;
+  function clearGuardBars() {
+    try {
+      ["ank-one-window", "ank-watch-bar"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      });
+      bar = null;
+    } catch (e) {}
+  }
+  clearGuardBars();
   function readLive() {
     try { return JSON.parse(localStorage.getItem(LIVE) || "null"); } catch (e) { return null; }
   }
@@ -51,23 +61,8 @@
       hide();
     } catch (e) {}
   }
-  function show(text) {
-    try {
-      if (!bar) {
-        bar = document.createElement("div");
-        bar.id = "ank-one-window";
-        bar.setAttribute("dir", "rtl");
-        bar.style.cssText = "position:fixed;top:0;right:0;left:0;z-index:99999;background:#7a1020;color:#fff;" +
-          "font:14px/1.6 system-ui,-apple-system,Segoe UI,Arial;padding:10px 14px;text-align:center;" +
-          "box-shadow:0 2px 10px rgba(0,0,0,.4)";
-        document.body.appendChild(bar);
-      }
-      if (bar.textContent !== text) bar.textContent = "⚠️ " + text;
-    } catch (e) {}
-  }
-  function hide() {
-    try { if (bar && bar.parentNode) { bar.parentNode.removeChild(bar); bar = null; } } catch (e) {}
-  }
+  function show() { clearGuardBars(); }
+  function hide() { clearGuardBars(); }
   window.addEventListener("pagehide", function () {
     try { var c = readLive(); if (c && c.id === myId) localStorage.removeItem(LIVE); } catch (e) {}
   });
@@ -319,84 +314,15 @@
     return S.warn.items.filter(function (w) { return w.t > (S.dismissed || 0); });
   }
 
-  /* ---------- الشريط الأحمر ---------- */
+  /* ---------- الشريط الأحمر متوقف، والتحذيرات تفضل محفوظة في السجل ---------- */
   function paintBar() {
-    var items = activeWarnings();
-    var host = document.querySelector("header.ank-head") || document.querySelector(".ank-wrap") || document.body;
-    if (!items.length) {
-      if (barEl && barEl.parentNode) barEl.parentNode.removeChild(barEl);
-      barEl = null;
-      return;
-    }
-    if (!barEl) {
-      barEl = document.createElement("div");
-      barEl.id = "ank-watch-bar";
-      barEl.setAttribute("dir", "rtl");
-      barEl.style.cssText = "margin:10px 0 0;background:#b3122b;border:1.5px solid #ff5470;border-radius:12px;" +
-        "padding:10px 12px;color:#fff;font:600 14px/1.7 system-ui,-apple-system,Segoe UI,Arial;" +
-        "box-shadow:0 6px 20px rgba(179,18,43,.35);display:flex;gap:10px;align-items:flex-start;flex-wrap:wrap";
-    }
-    if (barEl.parentNode !== host) host.appendChild(barEl);
-
-    var shown = items.slice(-6);
-    barEl.innerHTML = "";
-
-    var box = document.createElement("div");
-    box.style.cssText = "flex:1 1 100%;min-width:0";
-
-    var head = document.createElement("div");
-    head.style.cssText = "font:800 15px/1.5 system-ui,-apple-system,Segoe UI,Arial";
-    head.textContent = "⚠️ تغيير غير طبيعي في التايمرات";
-    box.appendChild(head);
-
-    var sub = document.createElement("div");
-    sub.style.cssText = "font:400 12px/1.6 system-ui,-apple-system,Segoe UI,Arial;opacity:.85;margin:2px 0 2px";
-    sub.textContent = "لكل جهاز: بدأ الساعة كام · قعد قد إيه لحد لحظة المشكلة · والمفروض يدفع كام";
-    box.appendChild(sub);
-
-    shown.forEach(function (w) {
-      var row = document.createElement("div");
-      row.style.cssText = "background:rgba(0,0,0,.20);border-radius:9px;padding:6px 9px;margin-top:6px";
-      var l1 = document.createElement("div");
-      l1.style.cssText = "font:700 13.5px/1.65 system-ui,-apple-system,Segoe UI,Arial";
-      l1.textContent = "• " + w.text + (w.t ? " (" + hhmm(w.t) + ")" : "");
-      row.appendChild(l1);
-      var ml = moneyLine(w.m);
-      if (ml) {
-        var l2 = document.createElement("div");
-        l2.style.cssText = "font:800 14px/1.75 system-ui,-apple-system,Segoe UI,Arial;color:#ffe08a";
-        l2.textContent = ml;
-        row.appendChild(l2);
-      }
-      box.appendChild(row);
-    });
-
-    if (items.length > shown.length) {
-      var more = document.createElement("div");
-      more.style.cssText = "font:600 12.5px/1.6 system-ui,-apple-system,Segoe UI,Arial;opacity:.9;margin-top:4px";
-      more.textContent = "و" + (items.length - shown.length) + " كمان في آخر العمليات";
-      box.appendChild(more);
-    }
-
-    barEl.appendChild(box);
-
-    var b1 = document.createElement("button");
-    b1.type = "button";
-    b1.textContent = "شوف آخر العمليات";
-    b1.style.cssText = "background:#fff;color:#8c0d20;border:0;border-radius:9px;padding:6px 10px;font:700 13px system-ui;cursor:pointer";
-    b1.onclick = function () { openOverlay(); };
-    barEl.appendChild(b1);
-
-    var b2 = document.createElement("button");
-    b2.type = "button";
-    b2.textContent = "تمام";
-    b2.style.cssText = "background:rgba(0,0,0,.25);color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:9px;padding:6px 10px;font:700 13px system-ui;cursor:pointer";
-    b2.onclick = function () {
-      S.dismissed = Date.now();
-      save();
-      paintBar();
-    };
-    barEl.appendChild(b2);
+    try {
+      ["ank-watch-bar", "ank-one-window"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el && el.parentNode) el.parentNode.removeChild(el);
+      });
+    } catch (e) {}
+    barEl = null;
   }
 
   /* ---------- زرار آخر العمليات ---------- */
