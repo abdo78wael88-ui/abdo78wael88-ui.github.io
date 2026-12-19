@@ -13,6 +13,8 @@
     /* الطابور — نفس الاسم اللي في order.html */
     QUEUE: "https://ntfy.envs.net/ankbot-orders-7h3k9m2q4xz8",
     POLL_MS: 15000,   /* كل ١٥ ثانية بدل ٥: سيرفر القناة بيسمح بـ ٦٠ طلب في ٥ دقايق للجهاز الواحد */
+    /* والنافذة في الخلفية: نكمل نسأل بس أبطأ، عشان الطلب مايقعدش في الطابور من غير ما يبان */
+    POLL_HIDDEN_MS: 60000,
     /* طلب أقدم من كده بيظهر بس مش بيتضاف لوحده */
     FRESH_MS: 20 * 60 * 1000,
     /* طلب أقدم من كده بيترمي خالص (ساعة ونص) */
@@ -137,8 +139,13 @@
   }
 
   /* ---------------- الطابور ---------------- */
+  var lastPollAt = 0;
   function poll() {
-    if (document.hidden || busy) return;
+    if (busy) return;
+    var nowMs = Date.now();
+    /* في الخلفية بنسأل كل دقيقة بدل ما نقف خالص */
+    if (document.hidden && nowMs - lastPollAt < CFG.POLL_HIDDEN_MS) return;
+    lastPollAt = nowMs;
     busy = true;
     var since = Math.floor((Date.now() - CFG.DROP_MS) / 1000);
     var url = CFG.QUEUE + "/json?poll=1&since=" + since;
@@ -315,6 +322,7 @@
     "#ank-ord-bar button{flex:1;min-height:46px;font:inherit;font-size:15px;border-radius:12px;cursor:pointer;border:1.5px solid #3ab4ff}" +
     "#ank-ord-bar button.go{background:#1e90ff;color:#fff;border-color:#1e90ff;font-weight:700}" +
     "#ank-ord-bar button.no{background:#0a1224;color:#9fb6cc;border-color:#24405c}" +
+    "#ank-ord-badge{position:fixed;top:6px;left:50%;transform:translateX(-50%);z-index:99998;display:none;background:#b3122b;color:#fff;border:1.5px solid #ff5470;border-radius:999px;padding:6px 14px;font:700 14px system-ui,-apple-system,Segoe UI,Arial;box-shadow:0 4px 16px #000a;direction:rtl;text-align:center;white-space:nowrap}" +
     "#ank-ord-toast{position:fixed;inset-inline:8px;bottom:8px;z-index:100000;background:#0f3d24;border:1.5px solid #4fd18b;color:#eafff3;border-radius:14px;padding:12px 14px;font-size:14px;direction:rtl;text-align:right;box-shadow:0 0 20px #000a}";
 
   var bar = null, toastEl = null, toastT = 0;
@@ -353,9 +361,51 @@
     return "من " + m + " د";
   }
 
+  /* ---------------- إشارة مستحيل تفوتها: بادج ثابت + عنوان التاب بيرمش ----------------
+     البادج بيظهر طول ما فيه طلبات مستنية، سواء اللوحة قدامك أو في الخلفية.
+     العنوان بيرمش بعدد الطلبات بس لما التاب مش قدامك، وبيرجع زي ما كان أول ما تتعامل معاهم. */
+  var badgeEl = null, baseTitle = "", titleTimer = 0, titleOn = false;
+
+  function ensureBadge() {
+    if (badgeEl && badgeEl.parentNode) return badgeEl;
+    badgeEl = document.getElementById("ank-ord-badge");
+    if (!badgeEl) {
+      badgeEl = document.createElement("div");
+      badgeEl.id = "ank-ord-badge";
+      badgeEl.setAttribute("dir", "rtl");
+      document.body.appendChild(badgeEl);
+    }
+    return badgeEl;
+  }
+  function paintSignal() {
+    try {
+      var n = pending.length;
+      var b = ensureBadge();
+      if (n > 0) {
+        b.textContent = "🔔 " + n + (n === 1 ? " طلب جديد" : " طلبات جديدة");
+        b.style.display = "block";
+      } else {
+        b.style.display = "none";
+      }
+      if (!baseTitle) baseTitle = document.title || "EL ANKBOT";
+      if (n > 0 && document.hidden) {
+        if (!titleTimer) {
+          titleTimer = setInterval(function () {
+            titleOn = !titleOn;
+            document.title = titleOn ? "(" + pending.length + ") طلب جديد — " + baseTitle : baseTitle;
+          }, 1200);
+        }
+      } else {
+        if (titleTimer) { clearInterval(titleTimer); titleTimer = 0; }
+        if (titleOn) { document.title = baseTitle; titleOn = false; }
+      }
+    } catch (e) {}
+  }
+
   function render() {
     var host = ensureBar();
     host.textContent = "";
+    paintSignal();
     if (!pending.length) return;
 
     var list = pending.slice().sort(function (a, b) { return b.ts - a.ts; });
@@ -448,9 +498,10 @@
     takeLink();
     render();
     poll();
-    setInterval(function () { if (!document.hidden) poll(); }, CFG.POLL_MS);
+    setInterval(function () { poll(); }, CFG.POLL_MS);
     document.addEventListener("visibilitychange", function () {
-      if (!document.hidden) { poll(); render(); }
+      if (!document.hidden) poll();
+      render();
     });
     window.addEventListener("hashchange", function () { takeLink(); render(); });
   }
